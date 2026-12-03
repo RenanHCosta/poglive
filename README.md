@@ -28,7 +28,7 @@ um convite e voz e vídeo trafegam por conexões WebRTC diretas entre os partici
 
 ## Recursos
 
-- Salas privadas para até oito participantes, sem cadastro ou servidor de mídia.
+- Salas privadas sem limite prático de participantes, sem cadastro ou servidor de mídia.
 - Canal de voz com supressão de ruído, cancelamento de eco, sensibilidade automática,
   indicador de quem está falando, volume por pessoa, silenciar e desativar áudio.
 - Atalhos globais para silenciar e desativar o áudio mesmo com um jogo em foco.

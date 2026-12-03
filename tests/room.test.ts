@@ -17,7 +17,7 @@ import { IdentityStore } from '../src/main/room/identity';
 import { RoomService } from '../src/main/room/service';
 import { MAX_FRAME, TLS_OPTIONS } from '../src/main/transport/channel';
 import { networkMessageSchema } from '../src/shared/protocols/network';
-import { PROTOCOL_VERSION } from '../src/shared/schemas/room';
+import { MAX_PEERS, PROTOCOL_VERSION } from '../src/shared/schemas/room';
 import type { Invite } from '../src/shared/schemas/room';
 import {
   captureOptionsSchema,
@@ -161,7 +161,7 @@ test('real TLS room: invite, 3 peers, duplicate refusal, wrong secret, leave and
     await host.listen('127.0.0.1');
     const invite = decodeInvite(host.invite);
     assert.equal(encodeInvite(invite), host.invite);
-    assert.match(host.invite, /^PL4\.[A-Za-z0-9_-]{94}$/);
+    assert.match(host.invite, /^PL5\.[A-Za-z0-9_-]{94}$/);
     assert.equal(host.invite.length, 98);
     assert.equal(Buffer.from(invite.secret, 'base64url').length, 32);
     const legacyCode =
@@ -424,23 +424,52 @@ test('host closes oversized and malformed frames, remains usable', async () => {
   }
 });
 
-test('room capacity is enforced at 8 participants', async () => {
+test('rooms grow past eight people up to the technical ceiling', async () => {
   const host = new RoomHost(identity('Host'), 'Capacity', () => {});
-  const clients = Array.from({ length: 8 }, () => new RoomClient());
+  const clients = Array.from({ length: MAX_PEERS }, () => new RoomClient());
   try {
     await host.listen('127.0.0.1');
     const invite = decodeInvite(host.invite);
-    for (const client of clients.slice(0, 7))
+    for (const client of clients.slice(0, MAX_PEERS - 1))
       await client.join(invite, identity('Member'), () => {});
-    const extra = clients[7];
+    assert.equal(host.snapshot().participants.length, MAX_PEERS);
+    const extra = clients[MAX_PEERS - 1];
     assert.ok(extra);
     await assert.rejects(
       extra.join(invite, identity('Extra'), () => {}),
-      /limite/,
+      /lotada/,
     );
-    assert.equal(host.snapshot().participants.length, 8);
+    assert.equal(host.snapshot().participants.length, MAX_PEERS);
   } finally {
     clients.forEach((client) => client.close());
+    await host.close();
+  }
+});
+
+test('members survive the host relaying a burst bigger than their own limit', async () => {
+  // In a big room the host relays everyone's signaling and presence to each
+  // member; a 120 frames/s cap used to drop people as the room joined voice.
+  const host = new RoomHost(identity('Host'), 'Rajada', () => {});
+  const client = new RoomClient();
+  let disconnected = false;
+  try {
+    await host.listen('127.0.0.1');
+    await client.join(decodeInvite(host.invite), identity('B'), () => {
+      disconnected = true;
+    });
+    for (let index = 0; index < 400; index++)
+      host.updateVoice({
+        connected: true,
+        muted: index % 2 === 0,
+        deafened: false,
+        streaming: false,
+        watching: [],
+      });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(disconnected, false);
+    assert.equal(host.snapshot().participants.length, 2);
+  } finally {
+    client.close();
     await host.close();
   }
 });

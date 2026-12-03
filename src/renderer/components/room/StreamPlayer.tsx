@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { RemoteVideoQuality } from '../../../shared/protocols/media';
 import { Icon } from '../Icon';
 import { Slider } from '../common/Slider';
@@ -38,8 +39,11 @@ export function StreamPlayer({
   onFocus,
   onLeave,
   clip = null,
+  watchers = null,
 }: {
   clip?: { saving: boolean; save: () => void } | null;
+  /** Who else is watching, shown next to the quality. */
+  watchers?: ReactNode;
   stream: MediaStream;
   name: string;
   quality: RemoteVideoQuality | null;
@@ -163,6 +167,7 @@ export function StreamPlayer({
           {qualityLabel(quality)}
           {reason && <Icon name="alert" size={12} />}
         </span>
+        {watchers}
       </div>
       <div className="stream-bottom">
         <span className="tile-name">{name}</span>

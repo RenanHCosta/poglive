@@ -7,9 +7,14 @@ import {
 } from './chat';
 import { displayNameSchema } from './common';
 
-export const MAX_PEERS = 8;
+// Not a product limit: a technical ceiling so a full room snapshot always fits
+// in one 64 KiB frame and the WebRTC port range is never exhausted. A full
+// mesh stops being practical long before this.
+export const MAX_PEERS = 64;
+/** Streams one person can be listed as watching at the same time. */
+export const MAX_WATCHING = 8;
 // Room/signaling wire version. Bump on incompatible room or media changes.
-export const PROTOCOL_VERSION = 4 as const;
+export const PROTOCOL_VERSION = 5 as const;
 export { displayNameSchema };
 export const identitySchema = z
   .object({ peerId: z.uuid(), displayName: displayNameSchema })
@@ -21,6 +26,8 @@ export const voiceStateSchema = z
     muted: z.boolean(),
     deafened: z.boolean(),
     streaming: z.boolean(),
+    /** Peers whose stream this person is watching right now. */
+    watching: z.array(z.uuid()).max(MAX_WATCHING),
   })
   .strict();
 export type VoiceState = z.infer<typeof voiceStateSchema>;
@@ -29,6 +36,7 @@ export const DISCONNECTED_VOICE: VoiceState = Object.freeze({
   muted: false,
   deafened: false,
   streaming: false,
+  watching: [],
 });
 export const participantSchema = identitySchema.extend({
   role: z.enum(['HOST', 'MEMBER']),

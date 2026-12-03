@@ -21,7 +21,7 @@ import { ClipStore } from './clips';
 import { loadWindowState, trackWindowState } from './window-state';
 
 const WEBRTC_MDNS_FEATURE = 'WebRtcHideLocalIpsWithMdns';
-const WEBRTC_UDP_PORT_RANGE = { min: 52000, max: 52100 } as const;
+const WEBRTC_UDP_PORT_RANGE = { min: 51100, max: 52100 } as const;
 
 function configureLanWebRtc(): void {
   if (process.platform !== 'win32') return;
@@ -205,7 +205,8 @@ async function createWindow(): Promise<void> {
   // eligible for host ICE candidates, not only the operating system route.
   window.webContents.setWebRTCIPHandlingPolicy('default');
   // A fixed range allows a firewall rule that survives portable extraction
-  // paths while leaving enough ports for the eight-peer MVP room limit.
+  // paths. Chromium opens a socket per network adapter for every peer, so a
+  // large room on a PC with Radmin, Hyper-V and VPN adapters needs hundreds.
   window.webContents.setWebRTCUDPPortRange(WEBRTC_UDP_PORT_RANGE);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('did-start-navigation', () => {

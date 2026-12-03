@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { Participant } from '../../../shared/schemas/room';
 import type { PeerConnectionView } from '../../services/PeerMesh';
 import type { RoomSession } from '../../services/RoomSession';
@@ -11,6 +12,7 @@ import { SELF_CLIP } from '../../services/clips/ClipManager';
 import { Icon } from '../Icon';
 import { LocalPreview, StreamPlayer } from './StreamPlayer';
 import { ReactionBar, ReactionLayer } from './Reactions';
+import { Watchers, watchersOf } from './Watchers';
 
 const IDLE_MS = 2500;
 
@@ -57,9 +59,19 @@ export function VoiceStage({
   const streams = mesh.peers.filter(
     (peer) => peer.streamId && peer.status === 'CONNECTED',
   );
-  const viewers = mesh.peers.filter(
-    (peer) => peer.watchingLocal && peer.status === 'CONNECTED',
-  );
+  // Viewers of the local stream: what they announce, plus links that are
+  // already receiving it before that announcement arrives.
+  const announced = watchersOf(participants, selfId, null);
+  const viewers = [
+    ...announced,
+    ...mesh.peers.filter(
+      (peer) =>
+        peer.watchingLocal &&
+        peer.status === 'CONNECTED' &&
+        !announced.some((item) => item.peerId === peer.peerId),
+    ),
+  ];
+  const selfPeer = participants.find((peer) => peer.peerId === selfId) ?? null;
   const keys: TileKey[] = [
     ...(share.status === 'LIVE' ? (['self-stream'] as const) : []),
     ...streams.map((peer) => `stream:${peer.peerId}` as const),
@@ -118,10 +130,7 @@ export function VoiceStage({
                   <Icon name="clip" size={18} />
                 </button>
               )}
-              <span className="viewer-count" title="Quem está assistindo">
-                <Icon name="eye" size={16} />
-                {viewers.length}
-              </span>
+              <Watchers watchers={viewers} selfId={selfId} />
             </span>
           </div>
         </div>
@@ -139,6 +148,16 @@ export function VoiceStage({
           clip={clipFor(peer.peerId)}
           session={session}
           preview={previews.get(peer.peerId) ?? null}
+          watchers={
+            <Watchers
+              selfId={selfId}
+              watchers={watchersOf(
+                participants,
+                peer.peerId,
+                peer.watchState === 'WATCHING' ? selfPeer : null,
+              )}
+            />
+          }
           onFocus={() => setFocus(focus === key ? null : key)}
           onWatch={() => {
             session.watch(peer.peerId);
@@ -440,9 +459,11 @@ function StreamTile({
   clip,
   session,
   preview,
+  watchers,
 }: {
   session: RoomSession;
   preview: string | null;
+  watchers: ReactNode;
   clip: { saving: boolean; save: () => void } | null;
   inVoice: boolean;
   peer: PeerConnectionView;
@@ -467,6 +488,7 @@ function StreamTile({
           onFocus={onFocus}
           onLeave={onLeave}
           clip={clip}
+          watchers={watchers}
         />
         <ReactionLayer session={session} targetPeerId={peer.peerId} />
         {peer.watchState === 'WATCHING' && (
@@ -488,6 +510,7 @@ function StreamTile({
           <i aria-hidden="true" />
           AO VIVO
         </span>
+        {watchers}
       </div>
       <div className="stream-invite">
         <span>{peer.displayName} está transmitindo</span>

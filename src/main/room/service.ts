@@ -20,6 +20,14 @@ import type {
 } from '../../shared/schemas/chat';
 import type { RoomEvents } from './events';
 
+// Signals wait here between renderer polls (every 250 ms). Joining voice in
+// a larger room makes every peer renegotiate at once, so the queue is sized
+// for the whole room, not for one link.
+const SIGNAL_QUEUE_LENGTH = 4096;
+const SIGNAL_QUEUE_BYTES = 16 * 1024 * 1024;
+/** Matches signalBatchSchema's limit for one IPC poll. */
+const SIGNAL_BATCH = 128;
+
 type LifecycleCommand = Exclude<
   RoomCommand,
   {
@@ -319,10 +327,21 @@ export class RoomService {
         : (this.client?.chatHistory() ?? []);
     return { roomId, messages };
   }
+  /**
+   * Queues a signal for the renderer's next poll. A full queue drops the
+   * signal instead of throwing: the throw used to close the room connection
+   * (a member was disconnected when many peers renegotiated as they joined
+   * voice). A lost signal only fails that one link, which retries on its own.
+   */
   private receiveSignal(signal: Signal): void {
     const size = Buffer.byteLength(JSON.stringify(signal));
-    if (this.inbox.length >= 128 || this.inboxBytes + size > 512000)
-      throw new Error('Signal queue limit');
+    if (
+      this.inbox.length >= SIGNAL_QUEUE_LENGTH ||
+      this.inboxBytes + size > SIGNAL_QUEUE_BYTES
+    ) {
+      console.warn('[Room] Signal queue full; signal dropped');
+      return;
+    }
     this.inbox.push(signal);
     this.inboxBytes += size;
   }
@@ -333,9 +352,13 @@ export class RoomService {
       state.room.roomId !== roomId
     )
       return { room: null, signals: [] };
-    const signals = this.inbox.filter((signal) => signal.roomId === roomId);
-    this.inbox = [];
-    this.inboxBytes = 0;
+    // One IPC batch carries at most SIGNAL_BATCH; the rest waits a poll.
+    const batch = this.inbox.splice(0, SIGNAL_BATCH);
+    this.inboxBytes = this.inbox.reduce(
+      (total, signal) => total + Buffer.byteLength(JSON.stringify(signal)),
+      0,
+    );
+    const signals = batch.filter((signal) => signal.roomId === roomId);
     return { room: state.room, signals };
   }
   sendSignal(signal: Signal): void {

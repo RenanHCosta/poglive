@@ -21,17 +21,19 @@ import {
   roomEventSchema,
 } from '../src/shared/schemas/chat';
 import { commandSchema, PROTOCOL_VERSION } from '../src/shared/schemas/room';
+import type { VoiceState } from '../src/shared/schemas/room';
 import type { ChatMessage } from '../src/shared/schemas/chat';
 
 const identity = (displayName: string) => ({
   peerId: randomUUID(),
   displayName,
 });
-const voice = (overrides: Partial<Record<string, boolean>> = {}) => ({
+const voice = (overrides: Partial<VoiceState> = {}): VoiceState => ({
   connected: true,
   muted: false,
   deafened: false,
   streaming: false,
+  watching: [],
   ...overrides,
 });
 async function until(predicate: () => boolean, timeout = 3000): Promise<void> {
@@ -94,6 +96,38 @@ test('voice presence is bound to the authenticated member and broadcast', async 
     host.updateVoice(voice({ streaming: true }));
     await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal(bChanges, before);
+  } finally {
+    b.close();
+    c.close();
+    await host.close();
+  }
+});
+
+test('what each member watches is relayed to the room', async () => {
+  const hostIdentity = identity('Host');
+  const host = new RoomHost(hostIdentity, 'Assistir', () => {});
+  const b = new RoomClient();
+  const c = new RoomClient();
+  try {
+    await host.listen('127.0.0.1');
+    const invite = decodeInvite(host.invite);
+    const bIdentity = identity('B');
+    await b.join(invite, bIdentity, () => {});
+    await c.join(invite, identity('C'), () => {});
+    host.updateVoice(voice({ streaming: true }));
+    b.updateVoice(voice({ watching: [hostIdentity.peerId] }));
+    await until(
+      () =>
+        c.room?.participants
+          .find((peer) => peer.peerId === bIdentity.peerId)
+          ?.voice.watching.includes(hostIdentity.peerId) === true,
+    );
+    b.updateVoice(voice());
+    await until(
+      () =>
+        c.room?.participants.find((peer) => peer.peerId === bIdentity.peerId)
+          ?.voice.watching.length === 0,
+    );
   } finally {
     b.close();
     c.close();
@@ -374,7 +408,7 @@ test('legacy invitations explain that the host must update', () => {
     /versão anterior do Poglive/,
   );
   assert.throws(() => decodeInvite('PL3.abc'), /versão anterior/);
-  assert.throws(() => decodeInvite('PL4.abc'), /inválido/);
+  assert.throws(() => decodeInvite('PL5.abc'), /inválido/);
 });
 
 test('typing notices reach others, never the sender, and are throttled', async () => {

@@ -154,6 +154,7 @@ export function RoomSidebar({
               peer={peer}
               self={peer.peerId === selfId}
               speaking={speaking.has(peer.peerId)}
+              watching={watchedNames(peer, inVoice)}
               onOpen={(anchor) => onMember(peer.peerId, anchor)}
             />
           ))}
@@ -164,15 +165,31 @@ export function RoomSidebar({
   );
 }
 
+/** Names of the streams a voice member is watching, or null. */
+function watchedNames(
+  peer: Participant,
+  inVoice: Participant[],
+): string | null {
+  const names = inVoice
+    .filter(
+      (other) =>
+        other.voice.streaming && peer.voice.watching.includes(other.peerId),
+    )
+    .map((other) => other.displayName);
+  return names.length ? names.join(', ') : null;
+}
+
 function VoiceMember({
   peer,
   self,
   speaking,
+  watching,
   onOpen,
 }: {
   peer: Participant;
   self: boolean;
   speaking: boolean;
+  watching: string | null;
   onOpen: (anchor: Anchor) => void;
 }) {
   return (
@@ -205,6 +222,16 @@ function VoiceMember({
             <span className="live-badge">
               <i aria-hidden="true" />
               AO VIVO
+            </span>
+          )}
+          {watching && (
+            <span
+              className="state-icon watching"
+              role="img"
+              aria-label={`Assistindo ${watching}`}
+              title={`Assistindo ${watching}`}
+            >
+              <Icon name="eye" size={16} />
             </span>
           )}
           {peer.voice.deafened ? (

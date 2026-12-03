@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { displayNameSchema } from './common';
 
-/** UDP port for LAN room discovery, outside the WebRTC range 52000-52100. */
+/** UDP port for LAN room discovery, outside the WebRTC range 51100-52100. */
 export const DISCOVERY_PORT = 52110;
 export const DISCOVERY_MAGIC = 'poglive-discovery';
 /** Discovery packets are tiny; anything larger is ignored unparsed. */

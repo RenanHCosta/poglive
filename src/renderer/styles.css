@@ -686,6 +686,10 @@ kbd {
 .state-icon {
   color: var(--signal);
 }
+.state-icon.watching {
+  display: inline-flex;
+  color: var(--muted);
+}
 
 .live-badge {
   display: inline-flex;
@@ -2947,6 +2951,35 @@ input[type='range'] {
   color: var(--bone);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
+  /* .stream-top ignores the mouse; the names tooltip still needs it. */
+  pointer-events: auto;
+  cursor: default;
+}
+.stream-top .viewer-count {
+  margin-left: auto;
+}
+/* Tiles clip overflow: keep the names inside, opening toward the middle. */
+.viewer-count[data-tooltip]:hover::after {
+  left: auto;
+  right: 0;
+  transform: none;
+  width: max-content;
+  max-width: 260px;
+  white-space: normal;
+}
+.stream-top .viewer-count[data-tooltip]:hover::after {
+  bottom: auto;
+  top: calc(100% + 8px);
+}
+.viewer-avatars {
+  display: inline-flex;
+  margin-left: 2px;
+}
+.viewer-avatars .avatar {
+  box-shadow: 0 0 0 2px rgba(9, 9, 11, 0.9);
+}
+.viewer-avatars .avatar + .avatar {
+  margin-left: -6px;
 }
 .stream-invite {
   position: absolute;

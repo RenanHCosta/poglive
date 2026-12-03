@@ -75,11 +75,12 @@ convite continua funcionando.
 ### Com convite
 
 Selecione **Entrar com convite**, cole o convite e confirme. Um convite válido permite a
-entrada automática enquanto houver espaço e o mesmo identificador não estiver conectado.
-O limite atual é de oito participantes.
+entrada automática enquanto o mesmo identificador não estiver conectado. Não há limite
+prático de participantes (o teto técnico é 64), mas cada transmissão é enviada
+separadamente a cada espectador: a rede de quem transmite é o que limita uma sala grande.
 
-Convites começam com `PL4.`. Para usar a versão com câmera, todos os participantes
-precisam atualizar o Poglive e o anfitrião precisa gerar um convite novo.
+Convites começam com `PL5.`. Todos os participantes precisam da mesma versão do Poglive e
+o anfitrião precisa gerar um convite novo depois de atualizar.
 
 O convite é uma credencial temporária. Base64url não é criptografia: quem tiver o código
 completo poderá tentar entrar enquanto a sala existir. Nomes e identificadores são
@@ -156,7 +157,8 @@ recebe as últimas 100. Encerrar a sala apaga tudo; nada é gravado em disco.
 4. Clique em **Transmitir** (ou dê um duplo clique na fonte).
 
 Seu nome ganha a marca **AO VIVO** e um bloco com a prévia da transmissão aparece no
-palco, com o número de pessoas assistindo. Clique de novo no botão de tela para parar.
+palco, com quem está assistindo: o número, os rostos e, ao passar o mouse, os nomes.
+Clique de novo no botão de tela para parar.
 
 Os demais participantes veem uma miniatura da transmissão, atualizada a cada 10
 segundos, e decidem se querem assistir. Assistir ou transmitir entra na sala de voz
@@ -165,7 +167,9 @@ automaticamente, e sair da voz encerra as transmissões abertas e a sua própria
 Ao abrir uma transmissão, ela vai para o foco. **Ocultar participantes** deixa só a
 transmissão no palco, e os controles somem quando o mouse fica parado. Duplo clique
 abre tela cheia. Passe o mouse para ver o volume, as reações, clipes, mini player
-(picture-in-picture), tela cheia e **Parar de assistir**.
+(picture-in-picture), tela cheia e **Parar de assistir**. No topo de cada transmissão
+aparece quem mais está assistindo, e na lista da sala de voz um olho ao lado do nome
+mostra o que cada pessoa está assistindo.
 
 ### Resolução nativa
 
@@ -255,7 +259,7 @@ Em uma LAN virtual:
 4. Não desative o firewall; permita somente o aplicativo e a rede necessários.
 
 A descoberta de salas públicas usa UDP na porta `52110`. O WebRTC usa UDP na faixa
-`52000–52100`. O host executa também um STUN local na
+`51100–52100`. O host executa também um STUN local na
 interface escolhida. Não existe STUN público, TURN ou relay de mídia operado pelo
 projeto.
 
@@ -276,7 +280,7 @@ assim, remova qualquer informação adicional sensível antes de publicar uma is
 
 ## Limitações atuais
 
-- Uma sala por instância e até oito participantes.
+- Uma sala por instância; salas grandes dependem do upload de quem transmite.
 - IPv4 e conectividade direta por LAN ou VPN; sem travessia geral de NAT ou TURN.
 - Sem contas, verificação de identidade, banimento persistente, kick ou migração de host.
 - Sem reconexão automática após perda da sala. Conexões diretas entre participantes

@@ -8,6 +8,16 @@ import type { NetworkMessage } from '../../shared/protocols/network';
 import { PROTOCOL_VERSION } from '../../shared/schemas/room';
 
 export const MAX_FRAME = 65536;
+// Frames per second a member may send to the host. A member's own traffic
+// does not grow with the room, so this stays fixed.
+export const MEMBER_FRAMES_PER_SECOND = 120;
+// The host relays everyone's signaling and presence to each member, which
+// grows with the room: a fixed 120 dropped members during voice joins in
+// larger rooms. The host is pinned and trusted, so the cap is only a backstop.
+export const HOST_FRAMES_PER_SECOND = 4000;
+// Unsent bytes allowed before a slow peer is dropped. Room joins burst chat
+// history and several SDP offers at once, especially over Radmin.
+const MAX_PENDING_WRITE = MAX_FRAME * 64;
 export const HEARTBEAT_MS = 4000;
 export const DEADLINE_MS = 12000;
 // TLS 1.3 only. The client pins the room certificate before sending any payload.
@@ -25,6 +35,7 @@ export class Channel {
   constructor(
     readonly socket: TLSSocket,
     onMessage: (message: NetworkMessage) => void,
+    maxFramesPerSecond = MEMBER_FRAMES_PER_SECOND,
   ) {
     socket.setNoDelay(true);
     socket.disableRenegotiation();
@@ -40,7 +51,7 @@ export class Channel {
             this.rateStart = Date.now();
             this.count = 0;
           }
-          if (++this.count > 120) throw new Error('Rate limit');
+          if (++this.count > maxFramesPerSecond) throw new Error('Rate limit');
           const raw: unknown = JSON.parse(
             this.buffer.subarray(4, size + 4).toString('utf8'),
           );
@@ -97,7 +108,7 @@ export class Channel {
     );
     if (
       payload.length > MAX_FRAME ||
-      this.socket.writableLength > MAX_FRAME * 4
+      this.socket.writableLength > MAX_PENDING_WRITE
     ) {
       this.socket.destroy();
       return;

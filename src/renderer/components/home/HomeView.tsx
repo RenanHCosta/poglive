@@ -52,7 +52,8 @@ function NetworkRooms({
                 <span className="network-room-text">
                   <span className="network-room-name">{room.name}</span>
                   <span className="network-room-meta">
-                    {room.hostName} · {room.members}/{room.max} pessoas
+                    {room.hostName} · {room.members}{' '}
+                    {room.members === 1 ? 'pessoa' : 'pessoas'}
                   </span>
                 </span>
                 <button

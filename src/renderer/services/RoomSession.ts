@@ -1,3 +1,4 @@
+import { MAX_WATCHING } from '../../shared/schemas/room';
 import type {
   Identity,
   RoomSnapshot,
@@ -319,6 +320,8 @@ export class RoomSession {
         new Map([...previews].filter(([peerId]) => streaming.has(peerId))),
       );
     this.syncClips();
+    // Others see which streams this person is watching.
+    this.syncPresence();
     this.voice.setRemotes(
       peers.map((peer) => ({
         peerId: peer.peerId,
@@ -352,6 +355,14 @@ export class RoomSession {
       muted: connected && effectiveMuted(view),
       deafened: connected && view.deafened,
       streaming: this.share.capture.get() !== null,
+      watching: connected
+        ? this.mesh
+            .get()
+            .peers.filter((peer) => peer.watchState === 'WATCHING')
+            .map((peer) => peer.peerId)
+            .sort()
+            .slice(0, MAX_WATCHING)
+        : [],
     };
   }
 

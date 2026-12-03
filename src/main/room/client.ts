@@ -1,6 +1,10 @@
 import { connect } from 'node:tls';
 import type { TLSSocket } from 'node:tls';
-import { Channel, TLS_OPTIONS } from '../transport/channel';
+import {
+  Channel,
+  HOST_FRAMES_PER_SECOND,
+  TLS_OPTIONS,
+} from '../transport/channel';
 import { matchesCertificate } from '../transport/certificate';
 import { PROTOCOL_VERSION } from '../../shared/schemas/room';
 import type {
@@ -73,7 +77,7 @@ export class RoomClient {
             message.reason === 'DUPLICATE_ID'
               ? 'Esta identidade já está na sala. Use outro perfil para testar.'
               : message.reason === 'FULL'
-                ? 'A sala atingiu o limite de 8 participantes.'
+                ? 'A sala está lotada.'
                 : message.reason === 'KICKED'
                   ? 'Você foi removido desta sala pelo anfitrião.'
                   : 'O convite foi recusado. Confira o código de acesso.';
@@ -181,7 +185,7 @@ export class RoomClient {
           socket.destroy();
           return;
         }
-        this.channel = new Channel(socket, receive);
+        this.channel = new Channel(socket, receive, HOST_FRAMES_PER_SECOND);
         this.channel.send({
           version: PROTOCOL_VERSION,
           type: 'ROOM_JOIN',

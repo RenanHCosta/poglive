@@ -188,7 +188,8 @@ export class RoomHost {
         });
       },
     );
-    this.server.maxConnections = 16;
+    // Room for every member plus a few admissions in flight.
+    this.server.maxConnections = MAX_PEERS + 8;
     this.server.on('connection', (socket) => {
       this.sockets.add(socket);
       socket.once('close', () => this.sockets.delete(socket));
@@ -515,6 +516,8 @@ function sameVoice(a: VoiceState, b: VoiceState): boolean {
     a.connected === b.connected &&
     a.muted === b.muted &&
     a.deafened === b.deafened &&
-    a.streaming === b.streaming
+    a.streaming === b.streaming &&
+    a.watching.length === b.watching.length &&
+    a.watching.every((peerId, index) => b.watching[index] === peerId)
   );
 }

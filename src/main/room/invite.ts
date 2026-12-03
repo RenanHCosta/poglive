@@ -7,7 +7,7 @@ import type { Invite } from '../../shared/schemas/room';
 // mid-handshake. From v3 on, unknown message types are ignored, so additive
 // features no longer need a new prefix.
 const PREFIX = `PL${PROTOCOL_VERSION}.`;
-const LEGACY_PREFIXES = ['PL1.', 'PL2.', 'PL3.', 'VS1.'];
+const LEGACY_PREFIXES = ['PL1.', 'PL2.', 'PL3.', 'PL4.', 'VS1.'];
 const PAYLOAD_BYTES = 70;
 
 function roomIdFromSecret(secret: string): string {

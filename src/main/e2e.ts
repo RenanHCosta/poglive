@@ -237,9 +237,16 @@ export async function runE2E(
       await until(
         window,
         'viewer',
-        `document.querySelector('.stream-tile.self .viewer-count')?.textContent.trim() === '1'`,
+        `document.querySelector('.stream-tile.self .viewer-total')?.textContent.trim() === '1'`,
       );
       step('guest watching');
+      // The streamer sees who is watching, by name, from room presence.
+      await until(
+        window,
+        'viewer named',
+        `document.querySelector('.stream-tile.self .viewer-count')?.getAttribute('aria-label') === 'Assistindo: Convidado E2E'`,
+      );
+      step('viewer named');
       await until(
         window,
         'clip notice',
@@ -296,6 +303,12 @@ export async function runE2E(
         `(() => { const video = document.querySelector('.stream-player video'); return !!video && video.readyState >= 2 && video.videoWidth > 0; })()`,
       );
       step('stream video playing');
+      await until(
+        window,
+        'self listed as viewer',
+        `document.querySelector('.stream-player .viewer-count')?.getAttribute('aria-label') === 'Assistindo: você'`,
+      );
+      step('self listed as viewer');
       await until(
         window,
         'remote camera and stream',
@@ -438,7 +451,7 @@ export async function runE2E(
       await until(
         window,
         'viewer left',
-        `document.querySelector('.stream-tile.self .viewer-count')?.textContent.trim() === '0'`,
+        `document.querySelector('.stream-tile.self .viewer-total')?.textContent.trim() === '0'`,
       );
       step('viewer count back to 0');
     }

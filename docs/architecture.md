@@ -159,17 +159,23 @@ Não há mudança global em TLS, Chromium, CSP ou webSecurity.
 
 ## Protocolo e autoridade
 
-Todas as mensagens têm version=4 (`PROTOCOL_VERSION`) e type discriminado; Zod infere
+Todas as mensagens têm version=5 (`PROTOCOL_VERSION`) e type discriminado; Zod infere
 NetworkMessage. A versão 2 adicionou presença de voz e chat; a 3, respostas, edição e
 exclusão no chat, reações, miniaturas e remoção de membros. Builds anteriores são
-recusados já no convite (prefixo `PL4.`). A versão 4 acrescenta uma faixa WebRTC
-para câmera. A partir da v3, mensagens com a versão atual
+recusados já no convite (prefixo `PL5.`). A versão 4 acrescenta uma faixa WebRTC
+para câmera; a 5, a lista de quem assiste cada transmissão e salas com mais de oito
+pessoas. A partir da v3, mensagens com a versão atual
 e um `type` desconhecido são ignoradas (contam no limite de taxa), tanto no canal TLS
 quanto no canal de controle WebRTC. Recursos aditivos não exigem nova versão; um tipo
 conhecido com formato inválido continua encerrando a conexão.
 Framing: 4 bytes unsigned big-endian de tamanho + JSON UTF-8, no máximo 64 KiB.
-Limites: 8 participantes, 16 conexões simultâneas, handshake/admissão de 5 s,
-120 frames por segundo por conexão (incluindo rajadas ICE), fila de saída limitada.
+Limites: teto técnico de 64 participantes (`MAX_PEERS`: o snapshot cabe em um frame e a
+faixa UDP não se esgota; a malha completa deixa de ser prática bem antes), 72 conexões
+simultâneas, handshake/admissão de 5 s, 120 frames por segundo de cada membro para o host
+e 4000 do host para cada membro (o host retransmite signaling e presença de todos, o que
+cresce com a sala), fila de saída de até 4 MiB. A fila de signaling entre o main e o
+renderer descarta o excedente em vez de encerrar a sala: um sinal perdido só derruba
+aquele link, que tenta de novo sozinho.
 Payloads malformados e mensagens fora do estado permitido encerram a conexão.
 Estas defesas limitam recursos, mas não prometem resistir a DoS de rede dedicado.
 
@@ -208,7 +214,9 @@ separado e não é aceito no transporte TLS da sala (detalhes abaixo).
 
 ## Presença de voz e chat (protocolo v2)
 
-Cada participante do snapshot carrega `voice: { connected, muted, deafened, streaming }`.
+Cada participante do snapshot carrega
+`voice: { connected, muted, deafened, streaming, watching }`. `watching` lista os peerIds
+cujas transmissões a pessoa está recebendo (até 8), para todos verem quem assiste o quê.
 O host aceita VOICE_STATE apenas para a conexão autenticada que o enviou; um membro nunca
 altera a presença de outro. Atualizações idênticas são ignoradas. Acima de 10 por
 segundo, o host agrega e aplica o último estado após 1 s; apenas mais de 50 por segundo
@@ -370,7 +378,7 @@ e são visíveis aos participantes que possuem o convite. Eles não são mostrad
 nem registrados; o diagnóstico expõe somente contagens de candidatos mDNS/IP. O segredo
 da sala, TLS com pin e validação do protocolo continuam inalterados.
 
-O `WebContents` limita candidatos WebRTC à faixa UDP `52000-52100` usando a API oficial
+O `WebContents` limita candidatos WebRTC à faixa UDP `51100-52100` usando a API oficial
 `setWebRTCUDPPortRange`. Separadamente, `LanStunServer` implementa apenas Binding Request
 IPv4 e XOR-MAPPED-ADDRESS no host, com limite global e por origem. Ele escuta no endereço
 selecionado para a sala e na mesma porta numérica do listener TLS, possível porque um usa
