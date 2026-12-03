@@ -200,6 +200,13 @@ ajustar o volume de cada player. Sair de um player não encerra a transmissão n
 Uma fonte pode apresentar imagem preta ou congelada quando está minimizada ou protegida
 pelo sistema. Restaure a janela ou compartilhe o monitor correspondente.
 
+Para jogos a 60 FPS, compartilhe a **janela do jogo** (em **Aplicativos**). A captura de
+um monitor inteiro passa por um agendamento do Chromium que, em testes, entregou de 53 a
+55 FPS em uma tela 1080p, enquanto uma janela do mesmo tamanho entregou 60 estáveis.
+Durante a transmissão, o Poglive mede quantos quadros a fonte entrega e avisa quando ficam
+abaixo de 90% do FPS escolhido. Em uma janela, a transmissão acompanha o FPS do próprio
+jogo.
+
 Cada espectador recebe mídia diretamente do transmissor. Mais espectadores aumentam o
 upload e a carga de codificação. Em caso de stuttering, teste primeiro 720p a 30 FPS com
 apenas um espectador.
@@ -211,12 +218,12 @@ automático, cada conexão percorre sua própria escada de qualidade, sem reduzi
 espectadores:
 
 ```text
-1080p60 → 1080p30 → 720p30 → 540p30 → 540p15
+1080p60 → 1080p60 econômico → 720p60 → 720p60 econômico
 ```
 
-Desde a versão 0.4, nenhum degrau fica abaixo de 720p30. Escolhendo 60 FPS, a
-fluidez é preservada até o fim; cada escada reduz primeiro o bitrate e só depois a
-resolução. Uma origem limitada a 720p ou 30 FPS começa no degrau correspondente. O Poglive mede a
+O FPS escolhido (30 ou 60) é mantido em todos os degraus, e nenhum degrau fica abaixo
+de 720p. Cada escada reduz primeiro o bitrate e só depois a resolução; em picos curtos
+de rede ou CPU, o WebRTC também prefere reduzir a resolução a perder quadros. Uma origem limitada a 720p ou 30 FPS começa no degrau correspondente. O Poglive mede a
 cada dois segundos perda, jitter, atraso do jitter buffer, round-trip time, frames
 descartados, congelamentos e limitações de CPU/banda informadas pelo WebRTC. Dois
 intervalos ruins reduzem um degrau; a recuperação exige cerca de dez amostras estáveis e

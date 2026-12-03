@@ -39,15 +39,15 @@ export const QUALITY_TIERS: Record<VideoQualityTier, QualityTierDefinition> = {
   '720p60-low': tier('720p60-low', 720, 60, 3_500_000),
   '720p30': tier('720p30', 720, 30, 3_000_000),
   '720p30-low': tier('720p30-low', 720, 30, 1_800_000),
-  // Kept for wire compatibility; no ladder goes below 720p30 anymore.
+  // Kept for wire compatibility; no ladder uses them anymore.
   '540p30': tier('540p30', 540, 30, 1_500_000),
   '540p15': tier('540p15', 540, 15, 800_000),
 };
 
 /**
- * Steps tried under pressure. A 60 FPS choice keeps fluidity as long as
- * possible; every ladder trims bitrate before resolution and never goes
- * below 720p30.
+ * Steps tried under pressure. The frame rate the streamer chose is never
+ * traded away: a 30 or 60 FPS stream stays at that rate on every step, and
+ * only bitrate and then resolution are trimmed, down to a 720p floor.
  */
 const LADDERS: Record<string, VideoQualityTier[]> = {
   native60: [
@@ -55,19 +55,20 @@ const LADDERS: Record<string, VideoQualityTier[]> = {
     'native60-low',
     '1080p60',
     '1080p60-low',
+    '720p60',
     '720p60-low',
-    '720p30-low',
   ],
   native30: [
     'native30',
     'native30-low',
     '1080p30',
     '1080p30-low',
+    '720p30',
     '720p30-low',
   ],
-  '1080p60': ['1080p60', '1080p60-low', '720p60', '720p60-low', '720p30-low'],
+  '1080p60': ['1080p60', '1080p60-low', '720p60', '720p60-low'],
   '1080p30': ['1080p30', '1080p30-low', '720p30', '720p30-low'],
-  '720p60': ['720p60', '720p60-low', '720p30-low'],
+  '720p60': ['720p60', '720p60-low'],
   '720p30': ['720p30', '720p30-low'],
 };
 
@@ -254,8 +255,10 @@ export async function applyVideoQuality(
     if (scale > 1 || encoding.scaleResolutionDownBy !== undefined)
       encoding.scaleResolutionDownBy = Math.round(scale * 100) / 100;
   }
-  // Within a tier, WebRTC trades a little frame rate and resolution evenly;
-  // the ladder above decides the larger steps and keeps the 720p floor.
-  parameters.degradationPreference = 'balanced';
+  // A steady frame rate matters more than sharpness for live play: under
+  // momentary CPU or bandwidth pressure WebRTC lowers resolution and keeps
+  // every frame. 'balanced' let it halve 60 FPS on short spikes, which reads
+  // as stutter. The ladder above decides the larger, lasting steps.
+  parameters.degradationPreference = 'maintain-framerate';
   await sender.setParameters(parameters);
 }

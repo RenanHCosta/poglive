@@ -22,6 +22,35 @@ export type ShareState =
     }
   | { status: 'ERROR'; message: string };
 
+const CAPTURE_SAMPLE_MS = 2000;
+// Below this share of the chosen rate, for two samples in a row, the
+// streamer is told why the stream runs slower.
+const LOW_CAPTURE_RATIO = 0.9;
+
+/** Frames the capture delivered so far (Chromium MediaStreamTrack.stats). */
+function deliveredFrames(track: MediaStreamTrack): number | null {
+  const stats = (track as { stats?: { deliveredFrames?: unknown } }).stats;
+  return typeof stats?.deliveredFrames === 'number'
+    ? stats.deliveredFrames
+    : null;
+}
+
+/**
+ * Chromium captures a whole monitor on a throttled schedule: on a test PC a
+ * 1080p screen gave 53-55 FPS at any requested rate, while a window of the
+ * same size gave a steady 60. A window follows the game's own frame rate.
+ */
+export function lowCaptureMessage(
+  kind: CaptureSource['kind'],
+  fps: number,
+  target: number,
+): string {
+  const rate = `${Math.round(fps)} de ${target} FPS`;
+  return kind === 'screen'
+    ? `A captura da tela inteira está entregando ${rate} neste computador. Para ${target} FPS estáveis em jogos, compartilhe a janela do jogo.`
+    : `A janela está entregando ${rate}. A transmissão acompanha o FPS do jogo; feche programas pesados ou escolha um FPS menor.`;
+}
+
 function release(stream: MediaStream | null): void {
   stream?.getTracks().forEach((track) => {
     track.onended = null;
@@ -40,6 +69,9 @@ export class ScreenShare {
   private live: Extract<ShareState, { status: 'LIVE' }> | null = null;
   private generation = 0;
   private locked = false;
+  private monitor: ReturnType<typeof setInterval> | undefined;
+  /** The low-capture warning currently shown, if any. */
+  private lowCapture: string | null = null;
   private closed = false;
 
   async list(): Promise<void> {
@@ -134,8 +166,10 @@ export class ScreenShare {
       const track = media.getVideoTracks()[0];
       if (!track || track.readyState === 'ended')
         throw new Error('Source ended');
-      // Screen text stays legible when bandwidth drops; games keep motion.
-      track.contentHint = options.frameRate === 60 ? 'motion' : 'detail';
+      // 'motion' makes WebRTC encode a steady real-time video at the chosen
+      // rate. 'detail' turns on screencast mode, which skips frames on its
+      // own and made 30 FPS game streams uneven.
+      track.contentHint = 'motion';
       await track.applyConstraints(constraints);
       if (this.generation !== current) {
         await this.abandon(media);
@@ -175,6 +209,7 @@ export class ScreenShare {
       this.live = live;
       this.state.set(live);
       this.capture.set({ stream: media, options });
+      this.watchCaptureRate(track, source.kind, options.frameRate, current);
     } catch (error: unknown) {
       if (this.generation !== current) return;
       const denied =
@@ -230,7 +265,58 @@ export class ScreenShare {
     else this.state.set({ status: 'IDLE' });
   }
 
+  /** Measures the frames the source really delivers, every two seconds. */
+  private watchCaptureRate(
+    track: MediaStreamTrack,
+    kind: CaptureSource['kind'],
+    target: number,
+    generation: number,
+  ): void {
+    clearInterval(this.monitor);
+    this.lowCapture = null;
+    let previous = deliveredFrames(track);
+    if (previous === null) return;
+    let lastTime = performance.now();
+    let low = 0;
+    let warmup = true;
+    this.monitor = setInterval(() => {
+      const count = deliveredFrames(track);
+      const now = performance.now();
+      if (
+        this.generation !== generation ||
+        count === null ||
+        previous === null
+      ) {
+        clearInterval(this.monitor);
+        return;
+      }
+      const fps = ((count - previous) * 1000) / (now - lastTime);
+      previous = count;
+      lastTime = now;
+      // The first interval includes the capture starting up.
+      if (warmup) {
+        warmup = false;
+        return;
+      }
+      low = fps < target * LOW_CAPTURE_RATIO ? low + 1 : 0;
+      if (low >= 2) this.showLowCapture(lowCaptureMessage(kind, fps, target));
+      else if (low === 0) this.showLowCapture(null);
+    }, CAPTURE_SAMPLE_MS);
+  }
+
+  /** Never replaces another warning, such as a failed audio capture. */
+  private showLowCapture(message: string | null): void {
+    const live = this.live;
+    if (!live || message === this.lowCapture) return;
+    if (live.warning !== null && live.warning !== this.lowCapture) return;
+    this.lowCapture = message;
+    this.live = { ...live, warning: message };
+    if (this.state.get().status === 'LIVE') this.state.set(this.live);
+  }
+
   stop(): void {
+    clearInterval(this.monitor);
+    this.lowCapture = null;
     this.generation++;
     this.locked = false;
     release(this.stream);

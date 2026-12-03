@@ -18,6 +18,22 @@ import type { MediaStatsSnapshot } from './mediaStats';
 import { MEDIA_SECTION } from './sdp';
 
 const STATS_INTERVAL_MS = 2000;
+/**
+ * Minimum jitter buffer for the shared screen. Left alone, Chromium plays it
+ * with about 12 ms of buffer, so a frame that arrives a little late freezes
+ * the picture (3-4 freezes every few seconds on loopback at 60 FPS). A short
+ * buffer absorbs that jitter and keeps frames evenly paced.
+ */
+export const STREAM_JITTER_BUFFER_MS = 60;
+
+function smoothPlayout(receiver: RTCRtpReceiver): void {
+  try {
+    if ('jitterBufferTarget' in receiver)
+      receiver.jitterBufferTarget = STREAM_JITTER_BUFFER_MS;
+  } catch {
+    // Older engines without the attribute keep their default buffering.
+  }
+}
 
 type Role = keyof typeof MEDIA_SECTION;
 
@@ -111,6 +127,7 @@ export class PeerMedia {
         this.fail();
         return;
       }
+      if (track.kind === 'video') smoothPlayout(transceiver.receiver);
       this.remoteStream ??= new MediaStream();
       this.remoteStream.addTrack(track);
       track.onunmute = () => this.checkReceiving();
@@ -445,6 +462,7 @@ export class PeerMedia {
       const collected = collectMediaStats(
         await this.pc.getStats(),
         this.statsSnapshot,
+        this.pc.getTransceivers()[MEDIA_SECTION.video]?.mid ?? null,
       );
       this.statsSnapshot = collected.snapshot;
       const rtt = collected.sender.roundTripMs;

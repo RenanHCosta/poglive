@@ -10,6 +10,13 @@ const require = createRequire(import.meta.url);
 const electron = require('electron');
 const directory = await mkdtemp(join(tmpdir(), 'poglive-e2e-'));
 const keep = process.argv.includes('--keep');
+// The stream's frame rate: --fps=30 or --fps=60 (default).
+const fps = process.argv.includes('--fps=30') ? 30 : 60;
+// What the host shares: synthetic (default), or real capture of a stand-in
+// game: --capture=window or --capture=screen.
+const capture =
+  process.argv.find((arg) => arg.startsWith('--capture='))?.slice(10) ??
+  'synthetic';
 for (const role of ['host', 'guest']) {
   const profile = join(directory, role);
   await mkdir(profile);
@@ -17,7 +24,7 @@ for (const role of ['host', 'guest']) {
     join(profile, 'settings.json'),
     JSON.stringify({
       notifications: { sounds: false },
-      stream: { audioMode: 'NONE' },
+      stream: { audioMode: 'NONE', frameRate: fps },
     }),
   );
 }
@@ -25,7 +32,13 @@ for (const role of ['host', 'guest']) {
 function launch(role) {
   const child = spawn(
     electron,
-    ['.', `--e2e=${role}`, `--e2e-dir=${directory}`],
+    [
+      '.',
+      `--e2e=${role}`,
+      `--e2e-dir=${directory}`,
+      `--e2e-fps=${fps}`,
+      `--e2e-capture=${capture}`,
+    ],
     { stdio: ['ignore', 'pipe', 'pipe'] },
   );
   child.stdout.on('data', (chunk) => {

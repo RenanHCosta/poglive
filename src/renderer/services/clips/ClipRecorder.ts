@@ -6,6 +6,8 @@ const TIMESLICE_MS = 500;
 // always available.
 const RETAIN_MARGIN_MS = 8000;
 const VIDEO_BITS_PER_SECOND = 6_000_000;
+// Clips are for replays; the live player keeps the stream's full rate.
+const CLIP_FRAME_RATE = 30;
 
 type RecorderOptions = MediaRecorderOptions & {
   // Chromium extension: forces regular keyframes so cuts stay close.
@@ -21,6 +23,8 @@ export class ClipRecorder {
   private recorder: MediaRecorder | null = null;
   private chain = Promise.resolve();
   private stopped = false;
+  /** Releases the canvas copies of the video tracks. */
+  private copies: (() => void)[] = [];
 
   constructor(
     private readonly stream: MediaStream,
@@ -36,16 +40,21 @@ export class ClipRecorder {
   /** Starts once the codec for this machine is known (see codecProbe). */
   start(): void {
     void clipMimeType().then((mimeType) => {
-      if (mimeType) this.begin(mimeType);
+      if (mimeType) void this.begin(mimeType);
     });
   }
 
-  private begin(mimeType: string): void {
+  private async begin(mimeType: string): Promise<void> {
     if (this.stopped) return;
-    const live = this.stream
+    const tracks = this.stream
       .getTracks()
       .filter((track) => track.readyState === 'live');
-    if (!live.some((track) => track.kind === 'video')) return;
+    if (!tracks.some((track) => track.kind === 'video')) return;
+    const live = await Promise.all(tracks.map((track) => this.lighter(track)));
+    if (this.stopped) {
+      this.releaseCopies();
+      return;
+    }
     const options: RecorderOptions = {
       mimeType,
       videoBitsPerSecond: VIDEO_BITS_PER_SECOND,
@@ -92,10 +101,58 @@ export class ClipRecorder {
     return this.buffer.clip(durationMs);
   }
 
+  /**
+   * The recorder reads a canvas copy of the video, never the track itself:
+   * MediaRecorder holds every frame it is given while it encodes, and frames
+   * of a watched stream belong to the GPU decoder's small picture pool. Held
+   * there, they made WebRTC skip frames of the live player to catch up.
+   * Copying into a canvas is one GPU blit; the decoder gets its frame back
+   * at once. Audio is used as is.
+   */
+  private async lighter(track: MediaStreamTrack): Promise<MediaStreamTrack> {
+    if (track.kind !== 'video') return track;
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.srcObject = new MediaStream([track]);
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d', { alpha: false });
+    const copy = canvas.captureStream(CLIP_FRAME_RATE).getVideoTracks()[0];
+    if (!context || !copy) {
+      video.srcObject = null;
+      return track;
+    }
+    const draw = () => {
+      const { videoWidth: width, videoHeight: height } = video;
+      if (!width || !height) return;
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      context.drawImage(video, 0, 0, width, height);
+    };
+    // Timers keep running behind a game: the window is never throttled.
+    const timer = setInterval(draw, 1000 / CLIP_FRAME_RATE);
+    this.copies.push(() => {
+      clearInterval(timer);
+      copy.stop();
+      video.pause();
+      video.srcObject = null;
+    });
+    await video.play().catch(() => {});
+    return copy;
+  }
+
+  private releaseCopies(): void {
+    for (const release of this.copies) release();
+    this.copies = [];
+  }
+
   stop(): void {
     this.stopped = true;
     if (this.recorder && this.recorder.state !== 'inactive')
       this.recorder.stop();
     this.recorder = null;
+    this.releaseCopies();
   }
 }

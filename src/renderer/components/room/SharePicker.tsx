@@ -211,7 +211,7 @@ export function SharePicker({
             setOptions({ ...options, adaptiveQuality })
           }
           label="Qualidade adaptativa"
-          description="Reduz resolução e FPS para quem tiver rede ou computador mais fraco. A escolha acima é o máximo."
+          description="Reduz bitrate e resolução para quem tiver rede ou computador mais fraco, mantendo o FPS. A escolha acima é o máximo."
         />
         {options.quality === 'native' && (
           <p className="field-hint">

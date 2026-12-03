@@ -274,7 +274,11 @@ ou vira null.
 
 `ClipRecorder` grava cada transmissão assistida com MediaRecorder (H.264 em WebM,
 preferido por usar o encoder da GPU e cerca de um terço da CPU do VP8; fallback VP8),
-quadros-chave a cada 2 s e fatias de 500 ms. `WebmClipBuffer` interpreta o WebM ao
+quadros-chave a cada 2 s e fatias de 500 ms. O MediaRecorder lê uma cópia em canvas a
+30 FPS, nunca a faixa recebida: ele retém cada quadro enquanto codifica, e os quadros
+de uma transmissão assistida pertencem ao pequeno pool do decoder da GPU. Retidos ali,
+faziam o WebRTC descartar quadros do player ao vivo (60 FPS recebidos viravam 40 a 48
+exibidos). A cópia custa um blit na GPU e devolve o quadro ao decoder na hora. `WebmClipBuffer` interpreta o WebM ao
 vivo, com Segment e Clusters de tamanho desconhecido, de forma incremental. Ele guarda
 o cabeçalho (EBML, Info, Tracks) e os clusters recentes (duração do clipe + 8 s) e
 classifica cada bloco: SimpleBlock com flag de chave, ou BlockGroup sem ReferenceBlock,
@@ -537,10 +541,27 @@ jitter buffer e atividade do decoder e envia QUALITY_REPORT pelo DataChannel val
 O transmissor combina esse relatório com RTT, bitrate de saída disponível e
 `qualityLimitationReason` do sender.
 
-A escolha do usuário é o teto da escada, e nenhuma escada desce abaixo de 720p30.
-Com 60 FPS, a escada preserva a fluidez: 1080p60 → 1080p60 econômico → 720p60 → 720p60
-econômico → 720p30 econômico. Com 30 FPS, reduz o bitrate antes da resolução. A opção
-Nativa começa no tamanho da fonte (até 4K) e desce para 1080p.
+A escolha do usuário é o teto da escada, e nenhuma escada desce abaixo de 720p.
+O FPS escolhido nunca muda: 1080p60 → 1080p60 econômico → 720p60 → 720p60 econômico;
+com 30 FPS, o mesmo caminho em 30. Cada escada reduz o bitrate antes da resolução. A
+opção Nativa começa no tamanho da fonte (até 4K) e desce para 1080p e 720p.
+
+O sender usa `degradationPreference: 'maintain-framerate'` e `contentHint: 'motion'`
+em toda transmissão: sob pressão momentânea de CPU ou banda, o WebRTC reduz a
+resolução e mantém os quadros. O modo `balanced` cortava 60 FPS em picos curtos, e o
+hint `detail` ativava o modo screencast, que descarta quadros por conta própria. O
+processo principal desativa o rebaixamento de prioridade do renderer
+(`disable-renderer-backgrounding`, `disable-backgrounding-occluded-windows`), porque
+a janela fica coberta pelo jogo enquanto captura e codifica.
+
+`ScreenShare` mede a cada 2 s os quadros entregues pela fonte (`MediaStreamTrack.stats`)
+e avisa quando ficam abaixo de 90% do FPS escolhido por duas amostras seguidas. A captura
+de monitor inteiro do Chromium fica em 53-55 FPS em 1080p para qualquer taxa pedida (o
+mesmo vale para o dispositivo falso de testes); uma janela do mesmo tamanho, capturada
+por WGC, entrega 60. Nenhuma flag do Chromium desta versão muda isso (testadas:
+`AlignWakeUps`, `ExplicitHighResolutionTimerWin`, `ZeroCopyDesktopCapture`,
+`WebRtcAllowWgcUsingTexture`, `RunVideoCaptureServiceInBrowserProcess`). O aviso
+recomenda a janela do jogo.
 
 Só sinais reais rebaixam:
 

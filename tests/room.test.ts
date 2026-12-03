@@ -370,6 +370,84 @@ test('WebRTC stats are converted into interval quality metrics', () => {
   assert.equal(second.sender.roundTripMs, 40);
 });
 
+test('stream stats ignore the camera on the same connection', () => {
+  const entries: [string, Record<string, unknown>][] = [
+    // Stream (mid 0) and camera (mid 3); the camera is listed last.
+    [
+      'in-0',
+      {
+        id: 'in-0',
+        type: 'inbound-rtp',
+        kind: 'video',
+        mid: '0',
+        framesDecoded: 600,
+        framesPerSecond: 60,
+        frameHeight: 1080,
+      },
+    ],
+    [
+      'in-3',
+      {
+        id: 'in-3',
+        type: 'inbound-rtp',
+        kind: 'video',
+        mid: '3',
+        framesDecoded: 240,
+        framesPerSecond: 24,
+        frameHeight: 480,
+      },
+    ],
+    [
+      'out-0',
+      {
+        id: 'out-0',
+        type: 'outbound-rtp',
+        kind: 'video',
+        mid: '0',
+        framesEncoded: 600,
+        qualityLimitationReason: 'none',
+      },
+    ],
+    [
+      'out-3',
+      {
+        id: 'out-3',
+        type: 'outbound-rtp',
+        kind: 'video',
+        mid: '3',
+        framesEncoded: 240,
+        qualityLimitationReason: 'cpu',
+      },
+    ],
+    [
+      'rin-0',
+      {
+        id: 'rin-0',
+        type: 'remote-inbound-rtp',
+        kind: 'video',
+        localId: 'out-0',
+        roundTripTime: 0.02,
+      },
+    ],
+    [
+      'rin-3',
+      {
+        id: 'rin-3',
+        type: 'remote-inbound-rtp',
+        kind: 'video',
+        localId: 'out-3',
+        roundTripTime: 0.3,
+      },
+    ],
+  ];
+  const stats = new Map(entries) as unknown as RTCStatsReport;
+  const collected = collectMediaStats(stats, null, '0');
+  assert.equal(collected.report?.framesPerSecond, 60);
+  assert.equal(collected.report?.frameHeight, 1080);
+  assert.equal(collected.sender.qualityLimitationReason, 'none');
+  assert.equal(collected.sender.roundTripMs, 20);
+});
+
 test('update states accept bounded progress and reject untrusted fields', () => {
   assert.equal(
     updateStateSchema.safeParse({

@@ -34,6 +34,32 @@ detecção de fala nos dois sentidos, chat, transmissão de tela assistida pelo 
 e propagação do silenciar. As janelas ficam fora da área visível. Com `--keep`, as
 capturas `host.png` e `guest.png` permanecem na pasta temporária indicada.
 
+A transmissão do e2e é de 60 FPS (`node scripts/e2e.mjs --fps=30` testa 30). A fonte é
+um canvas animado a cada vsync e entregue em horário fixo, porque a tela falsa do
+Chromium fica em cerca de 52 FPS. O convidado mede a reprodução por 6 s, com o buffer de
+clipes gravando, e falha se mais de 2% dos quadros recebidos forem descartados, se houver
+congelamento ou se a taxa exibida ficar abaixo de 95% da escolhida.
+
+`--capture=window` e `--capture=screen` usam captura real do Windows: o anfitrião abre
+uma janela 1080p que redesenha a cada vsync (um jogo substituto, como um jogo em tela
+cheia sem borda) e a compartilha pelo seletor do Poglive, ou compartilha a tela inteira
+com ela por cima. Com a janela 1080p a 60 FPS, o código anterior a esta mudança exibia
+46-49 FPS de cerca de 59,5 recebidos (68-78 quadros descartados em 6 s). Nesses modos os dispositivos falsos do Chromium ficam desligados (eles trocam
+a captura de tela e pulam o seletor) e o microfone e a câmera são sintéticos na página.
+Na janela, a reprodução precisa manter 95% do FPS escolhido e nenhum aviso de captura
+pode aparecer; na tela inteira a 60 FPS, o aviso de captura lenta precisa aparecer e a
+reprodução precisa exibir tudo o que recebe. A janela de teste aparece na tela durante
+a execução.
+
+```powershell
+node scripts/e2e.mjs --fps=60 --capture=window
+node scripts/e2e.mjs --fps=30 --capture=window
+node scripts/e2e.mjs --fps=60 --capture=screen
+```
+
+O e2e roda em uma máquina só. Ainda vale validar um jogo de verdade entre dois
+computadores: compartilhe a janela do jogo a 60 FPS e confira o selo do player.
+
 O e2e roda em loopback com mídia sintética. Ele comprova o caminho de rede e a
 interface, mas não substitui uma validação entre dois computadores físicos com
 microfones reais.
@@ -132,7 +158,7 @@ ruins e que a recuperação é gradual depois de aproximadamente 20 segundos est
 Repita com dois receptores para confirmar que o peer saudável mantém seu próprio nível.
 
 Desative a qualidade automática, reinicie a captura e confirme que o indicador informa
-**Qualidade fixa** e que o Poglive não percorre a escada de resolução/FPS. O controle de
+**Qualidade fixa** e que o Poglive não percorre a escada de resolução. O controle de
 congestionamento interno do WebRTC continua ativo mesmo nesse modo.
 
 ## Instalador, portátil e atualização

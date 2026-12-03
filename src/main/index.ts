@@ -43,6 +43,13 @@ function configureLanWebRtc(): void {
 // This must run before app readiness and before any renderer process starts.
 configureLanWebRtc();
 
+// The renderer captures and encodes the stream while a game covers or
+// minimizes this window. Chromium would otherwise mark it occluded and drop
+// the renderer to background process priority (EcoQoS on Windows 11), so the
+// game's load starves the encoder and the stream's frame rate wobbles.
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+
 const development = !app.isPackaged && process.env.POGLIVE_DEV === '1';
 const smoke = !app.isPackaged && process.argv.includes('--smoke-test');
 const profile = process.argv

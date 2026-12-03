@@ -64,10 +64,10 @@ function run(
   return current;
 }
 
-test('ladders keep a 720p30 floor and prefer fluidity for 60 FPS', () => {
+test('ladders keep the chosen frame rate and a 720p floor', () => {
   assert.deepEqual(
     qualityLadder(options('1080p', 60)).map((tier) => tier.id),
-    ['1080p60', '1080p60-low', '720p60', '720p60-low', '720p30-low'],
+    ['1080p60', '1080p60-low', '720p60', '720p60-low'],
   );
   assert.deepEqual(
     qualityLadder(options('1080p', 30)).map((tier) => tier.id),
@@ -77,7 +77,7 @@ test('ladders keep a 720p30 floor and prefer fluidity for 60 FPS', () => {
     for (const frameRate of [30, 60] as const)
       for (const tier of qualityLadder(options(quality, frameRate))) {
         assert.ok(tier.height === SOURCE_HEIGHT || tier.height >= 720, tier.id);
-        assert.ok(tier.frameRate >= 30, tier.id);
+        assert.equal(tier.frameRate, frameRate, tier.id);
       }
   // New tier names are valid on the control channel.
   assert.equal(
@@ -149,7 +149,7 @@ test('decoder stalls and CPU limits are acted on', () => {
   assert.equal(state.reason, 'CPU');
 });
 
-test('tiers set bitrate, frame rate, scale and balanced degradation', async () => {
+test('tiers set bitrate, frame rate, scale and keep the frame rate', async () => {
   const encoding: RTCRtpEncodingParameters = {};
   const parameters = { encodings: [encoding] } as RTCRtpSendParameters;
   const sender = {
@@ -164,7 +164,7 @@ test('tiers set bitrate, frame rate, scale and balanced degradation', async () =
   assert.equal(encoding.maxBitrate, 1_800_000);
   assert.equal(encoding.maxFramerate, 30);
   assert.equal(encoding.scaleResolutionDownBy, 1.5);
-  assert.equal(parameters.degradationPreference, 'balanced');
+  assert.equal(parameters.degradationPreference, 'maintain-framerate');
   await applyVideoQuality(sender, track, QUALITY_TIERS['1080p60']);
   assert.equal(encoding.maxBitrate, 12_000_000);
   assert.equal(encoding.scaleResolutionDownBy, 1);
@@ -206,8 +206,8 @@ test('native resolution streams the source size, then falls back to 1080p', asyn
       'native60-low',
       '1080p60',
       '1080p60-low',
+      '720p60',
       '720p60-low',
-      '720p30-low',
     ],
   );
   const encoding: RTCRtpEncodingParameters = {};

@@ -1,5 +1,4 @@
-import { app } from 'electron';
-import type { BrowserWindow } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
@@ -10,6 +9,26 @@ import { resolve } from 'node:path';
  * over real WebRTC on loopback. Never active in packaged builds.
  */
 export type E2ERole = 'host' | 'guest';
+
+/**
+ * What the host shares, from scripts/e2e.mjs --capture. 'synthetic' (default)
+ * is a canvas pushed at the exact frame rate and checks poglive's pipeline;
+ * 'window' and 'screen' capture an animated stand-in game window on the real
+ * display through Windows capture, with Chromium's fake devices turned off.
+ */
+const E2E_CAPTURE = ((): 'synthetic' | 'window' | 'screen' => {
+  const value = process.argv
+    .find((arg) => arg.startsWith('--e2e-capture='))
+    ?.slice(14);
+  return value === 'window' || value === 'screen' ? value : 'synthetic';
+})();
+const GAME_TITLE = 'Poglive E2E Game';
+
+/** Frame rate of the shared stream, from scripts/e2e.mjs --fps. */
+const E2E_FRAME_RATE =
+  process.argv.find((arg) => arg.startsWith('--e2e-fps=')) === '--e2e-fps=30'
+    ? 30
+    : 60;
 
 export function e2eOptions(): { role: E2ERole; directory: string } | null {
   if (app.isPackaged) return null;
@@ -29,8 +48,13 @@ export function prepareE2E(options: {
   // Clips land in the test directory, never in the user's Videos folder.
   app.setPath('videos', resolve(options.directory, options.role, 'videos'));
   // Synthetic beeping microphone; no device prompt.
-  app.commandLine.appendSwitch('use-fake-device-for-media-stream');
-  app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
+  // Fake devices replace screen capture, and the fake UI grants the whole
+  // screen without asking poglive's picker. Real capture runs without both,
+  // with a synthetic microphone and camera in the page instead.
+  if (E2E_CAPTURE === 'synthetic') {
+    app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+    app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
+  }
 }
 
 async function until<T>(
@@ -91,6 +115,7 @@ export async function runE2E(
     console.info(`[E2E:${role}] ${name}`);
   };
   const result = resolve(directory, `${role}.result.json`);
+  let game: BrowserWindow | null = null;
   // Hidden windows stop painting, so captures would show stale frames. Keep
   // the window visible but off-screen and unfocused.
   window.setPosition(-4000 - (role === 'host' ? 0 : 1400), 0);
@@ -106,6 +131,50 @@ export async function runE2E(
       `window.pogLive.command({ type: 'SAVE_IDENTITY', displayName: ${JSON.stringify(name)} })`,
     );
     step('identity');
+    // Expose the app's peer connections so the stream's WebRTC stats can be
+    // checked; installed before any room exists.
+    await window.webContents.executeJavaScript(
+      `(() => { window.__e2ePeers = []; const Native = RTCPeerConnection; window.RTCPeerConnection = class extends Native { constructor(...args) { super(...args); window.__e2ePeers.push(this); } }; })()`,
+    );
+    if (E2E_CAPTURE !== 'synthetic')
+      // Stand-ins for Chromium's fake devices: a microphone that beeps once
+      // per second and a 24 FPS camera.
+      await window.webContents.executeJavaScript(`
+        (() => {
+          const devices = navigator.mediaDevices;
+          devices.getUserMedia = async (constraints) => {
+            const stream = new MediaStream();
+            if (constraints.audio) {
+              const context = new AudioContext();
+              const tone = context.createOscillator();
+              const gain = context.createGain();
+              const output = context.createMediaStreamDestination();
+              gain.gain.value = 0;
+              tone.connect(gain).connect(output);
+              tone.start();
+              for (let second = 0; second < 600; second++) {
+                gain.gain.setValueAtTime(0.3, context.currentTime + second);
+                gain.gain.setValueAtTime(0, context.currentTime + second + 0.3);
+              }
+              await context.resume();
+              stream.addTrack(output.stream.getAudioTracks()[0]);
+            }
+            if (constraints.video) {
+              const canvas = document.createElement('canvas');
+              canvas.width = 640;
+              canvas.height = 480;
+              const paint = canvas.getContext('2d');
+              let tick = 0;
+              setInterval(() => {
+                paint.fillStyle = 'hsl(' + ((tick++ * 11) % 360) + ', 60%, 40%)';
+                paint.fillRect(0, 0, 640, 480);
+              }, 42);
+              stream.addTrack(canvas.captureStream(24).getVideoTracks()[0]);
+            }
+            return stream;
+          };
+        })()
+      `);
     if (role === 'host') {
       await window.webContents.executeJavaScript(
         `window.pogLive.command({ type: 'CREATE_ROOM', name: 'Sala E2E', address: '127.0.0.1' })`,
@@ -203,6 +272,52 @@ export async function runE2E(
           const capture = devices.getDisplayMedia.bind(devices);
           devices.getDisplayMedia = async (options) => {
             const stream = await capture(options);
+            // Chromium's fake screen ticks on a throttled timer (about 52
+            // FPS), so it cannot show whether a 60 FPS share holds 60. A
+            // canvas animated every vsync, captured at the requested rate,
+            // stands in for a game.
+            if (${JSON.stringify(E2E_CAPTURE)} !== 'synthetic') {
+              const context = new AudioContext();
+              const tone = context.createOscillator();
+              const output = context.createMediaStreamDestination();
+              const gain = context.createGain();
+              gain.gain.value = 0.12;
+              tone.connect(gain).connect(output);
+              tone.start();
+              await context.resume();
+              stream.addTrack(output.stream.getAudioTracks()[0]);
+              return stream;
+            }
+            const rate = options?.video?.frameRate?.max ?? 30;
+            const canvas = document.createElement('canvas');
+            canvas.width = 1920;
+            canvas.height = 1080;
+            const paint = canvas.getContext('2d');
+            const video = canvas.captureStream(0).getVideoTracks()[0];
+            // Frames are pushed on a fixed schedule checked every vsync.
+            // captureStream(rate) would skip any frame landing a hair under
+            // 1/rate after the previous one, and deliver less than the rate.
+            const period = 1000 / rate;
+            let due = performance.now();
+            let tick = 0;
+            const draw = (now) => {
+              if (now >= due) {
+                due = Math.max(due + period, now - period);
+                tick++;
+                paint.fillStyle = 'hsl(' + ((tick * 7) % 360) + ', 70%, 45%)';
+                paint.fillRect(0, 0, 1920, 1080);
+                paint.fillStyle = '#fff';
+                paint.fillRect((tick * 13) % 1800, 500, 120, 120);
+                video.requestFrame();
+              }
+              requestAnimationFrame(draw);
+            };
+            requestAnimationFrame(draw);
+            for (const track of stream.getVideoTracks()) {
+              stream.removeTrack(track);
+              track.stop();
+            }
+            stream.addTrack(video);
             const context = new AudioContext();
             const tone = context.createOscillator();
             const gain = context.createGain();
@@ -216,13 +331,51 @@ export async function runE2E(
           };
         })()
       `);
+      if (E2E_CAPTURE !== 'synthetic') {
+        // A stand-in game: a 1080p window on the real display repainting
+        // every vsync, like a borderless full-screen game.
+        const full = true;
+        game = new BrowserWindow({
+          width: full ? 1920 : 1280,
+          height: full ? 1080 : 720,
+          x: 0,
+          y: 0,
+          title: GAME_TITLE,
+          show: false,
+          // Its own session: the app's CSP would block the inline script.
+          webPreferences: {
+            backgroundThrottling: false,
+            partition: 'e2e-game',
+          },
+        });
+        await game.loadURL(
+          'data:text/html,' +
+            encodeURIComponent(
+              `<title>${GAME_TITLE}</title><body style="margin:0;overflow:hidden"><canvas id="c" width="1920" height="1080"></canvas><script>const p = c.getContext('2d'); let i = 0; (function f() { i++; p.fillStyle = 'hsl(' + (i * 7 % 360) + ', 70%, 45%)'; p.fillRect(0, 0, 1920, 1080); p.fillStyle = '#fff'; p.fillRect(i * 9 % 1160, 300, 120, 120); requestAnimationFrame(f); })();</script>`,
+            ),
+        );
+        game.showInactive();
+      }
       await until(
         window,
         'share button',
         click('[aria-label="Transmitir tela"]'),
       );
-      await until(window, 'sources', click('.segmented button', 'Telas'));
-      await until(window, 'pick source', click('.source-grid .source'));
+      await until(
+        window,
+        'sources',
+        click(
+          '.segmented button',
+          E2E_CAPTURE === 'window' ? 'Aplicativos' : 'Telas',
+        ),
+      );
+      await until(
+        window,
+        'pick source',
+        E2E_CAPTURE === 'window'
+          ? click('.source-grid .source', GAME_TITLE)
+          : click('.source-grid .source'),
+      );
       await until(
         window,
         'start share',
@@ -247,6 +400,13 @@ export async function runE2E(
         `document.querySelector('.stream-tile.self .viewer-count')?.getAttribute('aria-label') === 'Assistindo: Convidado E2E'`,
       );
       step('viewer named');
+      // Chromium captures a whole monitor at about 54 FPS: a 60 FPS screen
+      // share must tell the streamer; a window share holds 60 and must not.
+      const warned = `[...document.querySelectorAll('.stage-notice')].some((item) => item.textContent.includes('entregando'))`;
+      if (E2E_CAPTURE === 'screen' && E2E_FRAME_RATE === 60) {
+        await until(window, 'low capture warning', warned, 20000);
+        step('low capture warning shown');
+      }
       await until(
         window,
         'clip notice',
@@ -254,6 +414,12 @@ export async function runE2E(
         60000,
       );
       step('notified of clip');
+      // By now the window share has run for well over the warning's window.
+      if (
+        E2E_CAPTURE === 'window' &&
+        (await window.webContents.executeJavaScript(warned, true))
+      )
+        throw new Error('Window capture reported a low frame rate');
       // The clip was posted in chat: fetch it peer to peer and play it.
       await until(window, 'open chat', click('[aria-label="Mostrar chat"]'));
       await until(
@@ -356,6 +522,56 @@ export async function runE2E(
         20000,
       );
       step('stream negotiated H.264');
+      // The share must play steadily at its chosen rate: at least 95% of it
+      // shown, every frame received decoded, and no freezes, while the clip
+      // buffer records it.
+      const sample = () =>
+        window.webContents.executeJavaScript(
+          `(async () => {
+            const mid = '0';
+            let inbound = null;
+            for (const pc of window.__e2ePeers)
+              (await pc.getStats()).forEach((report) => {
+                if (report.type === 'inbound-rtp' && report.kind === 'video' && report.mid === mid && report.framesDecoded > 0) inbound = report;
+              });
+            const video = document.querySelector('.stream-player video');
+            return {
+              shown: video?.getVideoPlaybackQuality().totalVideoFrames ?? 0,
+              received: inbound?.framesReceived ?? 0,
+              decoded: inbound?.framesDecoded ?? 0,
+              dropped: inbound?.framesDropped ?? 0,
+              freezes: inbound?.freezeCount ?? 0,
+            };
+          })()`,
+          true,
+        ) as Promise<
+          Record<
+            'shown' | 'received' | 'decoded' | 'dropped' | 'freezes',
+            number
+          >
+        >;
+      await new Promise((done) => setTimeout(done, 3000));
+      const before = await sample();
+      const startTime = Date.now();
+      await new Promise((done) => setTimeout(done, 6000));
+      const after = await sample();
+      const seconds = (Date.now() - startTime) / 1000;
+      const fps = (after.shown - before.shown) / seconds;
+      const received = after.received - before.received;
+      const dropped = after.dropped - before.dropped;
+      const freezes = after.freezes - before.freezes;
+      console.info(
+        `[E2E] Stream ${fps.toFixed(1)} FPS shown, ${(received / seconds).toFixed(1)} received, ${dropped} dropped, ${freezes} freezes`,
+      );
+      // A whole screen captures below 60 by Chromium's design (see the
+      // host's warning step); there only the playback itself is judged.
+      const floor =
+        E2E_CAPTURE === 'screen' ? received / seconds : E2E_FRAME_RATE;
+      if (fps < floor * 0.95 || dropped > received * 0.02 || freezes > 0)
+        throw new Error(
+          `Unsteady stream: ${fps.toFixed(1)} FPS, ${dropped} dropped, ${freezes} freezes`,
+        );
+      step(`stream steady at ${Math.round(fps)} FPS`);
       // Let a few seconds buffer, then clip what was just watched.
       await until(
         window,
@@ -459,8 +675,10 @@ export async function runE2E(
     await new Promise((done) =>
       setTimeout(done, role === 'host' ? 4000 : 1000),
     );
+    game?.destroy();
     await writeFile(result, JSON.stringify({ ok: true, steps }));
   } catch (error: unknown) {
+    game?.destroy();
     const shot = await window.webContents.capturePage().catch(() => null);
     if (shot)
       await writeFile(resolve(directory, `${role}-failure.png`), shot.toPNG());

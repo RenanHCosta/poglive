@@ -66,7 +66,16 @@ function bounded(
   return value === null ? null : Math.max(minimum, Math.min(maximum, value));
 }
 
-function findReports(stats: RTCStatsReport): {
+/**
+ * `mid` names the shared screen's media section. The camera is a second video
+ * section on the same connection; without the filter its 24 FPS stats were
+ * reported as the stream's and fed to adaptive quality. Reports without a
+ * `mid` (older engines) are still accepted.
+ */
+function findReports(
+  stats: RTCStatsReport,
+  mid: string | null,
+): {
   inbound: StatsRecord | null;
   outbound: StatsRecord | null;
   remoteInbound: StatsRecord | null;
@@ -74,13 +83,16 @@ function findReports(stats: RTCStatsReport): {
 } {
   let inbound: StatsRecord | null = null;
   let outbound: StatsRecord | null = null;
-  let remoteInbound: StatsRecord | null = null;
   let candidate: StatsRecord | null = null;
   let selectedCandidateId: string | null = null;
+  const remoteVideo: StatsRecord[] = [];
+  const section = (report: StatsRecord) =>
+    mid === null || report.mid === undefined || report.mid === mid;
   stats.forEach((raw) => {
     const report = raw as unknown as StatsRecord;
     const type = report.type;
     const kind = report.kind ?? report.mediaType;
+    if (!section(report)) return;
     if (
       type === 'inbound-rtp' &&
       kind === 'video' &&
@@ -94,13 +106,18 @@ function findReports(stats: RTCStatsReport): {
     )
       outbound = report;
     if (type === 'remote-inbound-rtp' && kind === 'video')
-      remoteInbound = report;
+      remoteVideo.push(report);
     if (
       type === 'transport' &&
       typeof report.selectedCandidatePairId === 'string'
     )
       selectedCandidateId = report.selectedCandidatePairId;
   });
+  // Remote reports carry no mid; they point at their outbound report.
+  const outboundId: unknown = (outbound as StatsRecord | null)?.id;
+  const remoteInbound =
+    remoteVideo.find((report) => report.localId === outboundId) ??
+    (mid === null ? (remoteVideo.at(-1) ?? null) : null);
   stats.forEach((raw) => {
     const report = raw as unknown as StatsRecord;
     if (report.type !== 'candidate-pair') return;
@@ -118,8 +135,9 @@ function findReports(stats: RTCStatsReport): {
 export function collectMediaStats(
   stats: RTCStatsReport,
   previous: MediaStatsSnapshot | null,
+  mid: string | null = null,
 ): CollectedMediaStats {
-  const reports = findReports(stats);
+  const reports = findReports(stats, mid);
   const inbound = reports.inbound;
   const counters: InboundCounters | null = inbound
     ? {
