@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { STREAM_WINDOW_NAME } from '../../../shared/contracts';
 import type { ReactNode } from 'react';
 import type { RemoteVideoQuality } from '../../../shared/protocols/media';
 import { Icon } from '../Icon';
@@ -7,6 +8,8 @@ import { Slider } from '../common/Slider';
 type SinkVideo = HTMLVideoElement & {
   setSinkId?: (sinkId: string) => Promise<void>;
 };
+
+export type OutsidePlayer = 'pip' | 'window';
 
 export function qualityLabel(quality: RemoteVideoQuality | null): string {
   if (quality?.frameHeight)
@@ -31,6 +34,7 @@ function reasonLabel(quality: RemoteVideoQuality | null): string | null {
 
 /** Remote screen with its own volume, fullscreen and picture-in-picture. */
 export function StreamPlayer({
+  peerId,
   stream,
   name,
   quality,
@@ -38,10 +42,13 @@ export function StreamPlayer({
   focused,
   onFocus,
   onLeave,
+  outside,
+  onOutsideChange,
   clip = null,
   watchers = null,
 }: {
   clip?: { saving: boolean; save: () => void } | null;
+  peerId: string;
   /** Who else is watching, shown next to the quality. */
   watchers?: ReactNode;
   stream: MediaStream;
@@ -51,18 +58,22 @@ export function StreamPlayer({
   focused: boolean;
   onFocus: () => void;
   onLeave: () => void;
+  outside: OutsidePlayer | undefined;
+  onOutsideChange: (peerId: string, mode: OutsidePlayer | null) => void;
 }) {
   const video = useRef<SinkVideo>(null);
   const container = useRef<HTMLDivElement>(null);
+  const separate = useRef<{ window: Window; video: HTMLVideoElement } | null>(
+    null,
+  );
   const [playback, setPlayback] = useState<'LOADING' | 'PLAYING' | 'ERROR'>(
     'LOADING',
   );
   const [volume, setVolume] = useState(100);
-  const [pictureInPicture, setPictureInPicture] = useState(false);
+  const [windowFailed, setWindowFailed] = useState(false);
   const audioTrack = stream.getAudioTracks()[0];
   useEffect(() => {
     const element = video.current;
-    const player = container.current;
     if (!element) return;
     let active = true;
     let playback = stream;
@@ -99,8 +110,6 @@ export function StreamPlayer({
       clearTimeout(timeout);
       setPlayback('PLAYING');
     };
-    element.onenterpictureinpicture = () => setPictureInPicture(true);
-    element.onleavepictureinpicture = () => setPictureInPicture(false);
     void element.play().catch(() => {
       if (active) setPlayback('ERROR');
     });
@@ -108,12 +117,6 @@ export function StreamPlayer({
       active = false;
       clearTimeout(timeout);
       element.onplaying = null;
-      element.onenterpictureinpicture = null;
-      element.onleavepictureinpicture = null;
-      if (document.pictureInPictureElement === element)
-        void document.exitPictureInPicture().catch(() => {});
-      if (document.fullscreenElement === player)
-        void document.exitFullscreen().catch(() => {});
       element.srcObject = null;
       if (keepAlive) {
         keepAlive.pause();
@@ -126,23 +129,91 @@ export function StreamPlayer({
   useEffect(() => {
     const element = video.current;
     if (!element) return;
+    const enter = () => onOutsideChange(peerId, 'pip');
+    const leave = () => onOutsideChange(peerId, null);
+    element.addEventListener('enterpictureinpicture', enter);
+    element.addEventListener('leavepictureinpicture', leave);
+    return () => {
+      element.removeEventListener('enterpictureinpicture', enter);
+      element.removeEventListener('leavepictureinpicture', leave);
+      if (document.pictureInPictureElement === element)
+        void document.exitPictureInPicture().catch(() => {});
+      separate.current?.window.close();
+      separate.current = null;
+      leave();
+    };
+  }, [peerId, onOutsideChange]);
+  useEffect(() => {
+    if (separate.current) separate.current.video.srcObject = stream;
+  }, [stream]);
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
     element.volume = Math.min(1, volume / 100);
     element.muted = volume === 0;
   }, [volume]);
   useEffect(() => {
     void video.current?.setSinkId?.(outputDeviceId ?? '').catch(() => {});
   }, [outputDeviceId]);
+
+  const toggleWindow = () => {
+    setWindowFailed(false);
+    if (separate.current) {
+      const popup = separate.current.window;
+      separate.current = null;
+      popup.close();
+      onOutsideChange(peerId, null);
+      return;
+    }
+    const popup = window.open(
+      'about:blank',
+      `${STREAM_WINDOW_NAME}-${crypto.randomUUID()}`,
+      'popup',
+    );
+    if (!popup) {
+      setWindowFailed(true);
+      return;
+    }
+    const doc = popup.document;
+    doc.title = `${name} ao vivo · Poglive`;
+    doc.documentElement.lang = 'pt-BR';
+    Object.assign(doc.body.style, { margin: '0', background: '#000' });
+    const mirror = doc.createElement('video');
+    // Keep audio and output-device selection on the room player.
+    mirror.muted = true;
+    mirror.autoplay = true;
+    mirror.playsInline = true;
+    mirror.setAttribute('aria-label', `Tela de ${name}`);
+    Object.assign(mirror.style, {
+      display: 'block',
+      width: '100vw',
+      height: '100vh',
+      objectFit: 'contain',
+    });
+    doc.body.append(mirror);
+    mirror.srcObject = stream;
+    separate.current = { window: popup, video: mirror };
+    popup.addEventListener('pagehide', () => {
+      if (separate.current?.window !== popup) return;
+      separate.current = null;
+      onOutsideChange(peerId, null);
+    });
+    onOutsideChange(peerId, 'window');
+    if (document.fullscreenElement === container.current)
+      void document.exitFullscreen().catch(() => {});
+  };
+  const toggleFullscreen = () => {
+    const task = document.fullscreenElement
+      ? document.exitFullscreen()
+      : container.current?.requestFullscreen();
+    void task?.catch(() => {});
+  };
   const reason = reasonLabel(quality);
+  const detached = outside === 'window';
   return (
     <div
-      className={`stream-player${focused ? ' focused' : ''}`}
+      className={`stream-player${focused ? ' focused' : ''}${detached ? ' detached' : ''}`}
       ref={container}
-      onDoubleClick={() => {
-        const task = document.fullscreenElement
-          ? document.exitFullscreen()
-          : container.current?.requestFullscreen();
-        void task?.catch(() => {});
-      }}
     >
       <video
         ref={video}
@@ -150,13 +221,26 @@ export function StreamPlayer({
         playsInline
         aria-label={`Tela de ${name}`}
         onClick={onFocus}
+        onDoubleClick={outside ? undefined : toggleFullscreen}
       />
-      {playback !== 'PLAYING' && (
-        <div className="stream-overlay-message" role="status">
-          {playback === 'LOADING'
-            ? 'Carregando transmissão…'
-            : 'A transmissão não iniciou. Saia e tente assistir novamente.'}
+      {detached ? (
+        <div className="stream-overlay-message">
+          <button type="button" className="button small" onClick={toggleWindow}>
+            Voltar para a sala
+          </button>
         </div>
+      ) : windowFailed ? (
+        <div className="stream-overlay-message" role="status">
+          Não foi possível abrir a janela da transmissão.
+        </div>
+      ) : (
+        playback !== 'PLAYING' && (
+          <div className="stream-overlay-message" role="status">
+            {playback === 'LOADING'
+              ? 'Carregando transmissão…'
+              : 'A transmissão não iniciou. Saia e tente assistir novamente.'}
+          </div>
+        )
       )}
       <div className="stream-top">
         <span className="live-badge">
@@ -187,12 +271,16 @@ export function StreamPlayer({
           <button
             type="button"
             className="stream-button"
-            aria-label={pictureInPicture ? 'Fechar mini player' : 'Mini player'}
+            aria-label={
+              outside === 'pip' ? 'Fechar mini player' : 'Mini player'
+            }
             data-tooltip={
-              pictureInPicture ? 'Fechar mini player' : 'Mini player'
+              outside === 'pip' ? 'Fechar mini player' : 'Mini player'
             }
             disabled={
-              playback !== 'PLAYING' || !document.pictureInPictureEnabled
+              detached ||
+              (outside !== 'pip' &&
+                (playback !== 'PLAYING' || !document.pictureInPictureEnabled))
             }
             onClick={() => {
               const element = video.current;
@@ -206,6 +294,18 @@ export function StreamPlayer({
           >
             <Icon name="pip" size={18} />
           </button>
+          {!detached && (
+            <button
+              type="button"
+              className="stream-button"
+              aria-label="Abrir em outra janela"
+              data-tooltip="Abrir em outra janela"
+              disabled={outside === 'pip' || playback !== 'PLAYING'}
+              onClick={toggleWindow}
+            >
+              <Icon name="external" size={18} />
+            </button>
+          )}
           {clip && (
             <button
               type="button"
@@ -226,12 +326,8 @@ export function StreamPlayer({
             className="stream-button"
             aria-label="Tela cheia"
             data-tooltip="Tela cheia"
-            onClick={() => {
-              const task = document.fullscreenElement
-                ? document.exitFullscreen()
-                : container.current?.requestFullscreen();
-              void task?.catch(() => {});
-            }}
+            disabled={!!outside}
+            onClick={toggleFullscreen}
           >
             <Icon name="expand" size={18} />
           </button>

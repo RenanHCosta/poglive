@@ -13,6 +13,7 @@ export type IconName =
   | 'settings'
   | 'hangup'
   | 'screen'
+  | 'stack'
   | 'screenShare'
   | 'screenOff'
   | 'camera'
@@ -74,6 +75,7 @@ const paths: Record<IconName, string> = {
   hangup:
     'M3 14.2c4.9-4.4 13.1-4.4 18 0l-1.9 2.9-3.6-1.3-.4-2.6a11 11 0 0 0-6.2 0l-.4 2.6-3.6 1.3L3 14.2Z',
   screen: 'M3 5h18v11H3zM8 20h8M12 16v4',
+  stack: 'M3 3h18v7H3zM3 14h18v7H3z',
   screenShare: 'M3 5h18v11H3zM8 20h8M12 16v4M12 13V8.5M9.5 11 12 8.5l2.5 2.5',
   screenOff: 'M3 5h18v11H3zM8 20h8M12 16v4M9.5 8.5l5 5m0-5-5 5',
   camera: 'M3 6h12v12H3zM15 10l6-3v10l-6-3',

@@ -644,6 +644,28 @@ export async function runE2E(
     const shot = await window.webContents.capturePage();
     await writeFile(resolve(directory, `${role}.png`), shot.toPNG());
     if (role === 'guest') {
+      await until(
+        window,
+        'open separate player',
+        click('[aria-label="Abrir em outra janela"]'),
+      );
+      const player = BrowserWindow.getAllWindows().find(
+        (candidate) => candidate !== window,
+      );
+      if (!player) throw new Error('Separate player window was not created');
+      await until(
+        player,
+        'separate player video',
+        `(() => { const video = document.querySelector('video'); return !!video && video.muted && video.videoWidth > 0 && !video.paused; })()`,
+      );
+      await expectAudible(window, true);
+      player.close();
+      await until(
+        window,
+        'video returned to room after native window close',
+        `!!document.querySelector('.stage-focus .stream-player:not(.detached)')`,
+      );
+      step('separate player opened, streamed, and returned to the room');
       // Opening the stream focused it; the participant strip can be hidden.
       await until(window, 'hide strip', click('.strip-toggle', 'Ocultar'));
       await until(

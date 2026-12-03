@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { CaptureService } from './capture/service';
 import { ProcessAudioService } from './capture/process-audio';
 import { UpdateService } from './update/service';
-import { IPC } from '../shared/contracts';
+import { IPC, STREAM_WINDOW_NAME } from '../shared/contracts';
 import type { ShortcutAction } from '../shared/schemas/settings';
 import { SettingsStore } from './settings/store';
 import { ShortcutService } from './settings/shortcuts';
@@ -215,7 +215,34 @@ async function createWindow(): Promise<void> {
   // paths. Chromium opens a socket per network adapter for every peer, so a
   // large room on a PC with Radmin, Hyper-V and VPN adapters needs hundreds.
   window.webContents.setWebRTCUDPPortRange(WEBRTC_UDP_PORT_RANGE);
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (
+      url !== 'about:blank' ||
+      !frameName.startsWith(`${STREAM_WINDOW_NAME}-`)
+    )
+      return { action: 'deny' };
+
+    return {
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        width: 720,
+        height: 440,
+        minWidth: 320,
+        minHeight: 200,
+        frame: true,
+        resizable: true,
+        maximizable: true,
+        autoHideMenuBar: true,
+        backgroundColor: '#000000',
+        title: 'Poglive',
+      },
+    };
+  });
+  window.webContents.on('did-create-window', (player) => {
+    player.removeMenu();
+    player.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    player.webContents.on('will-navigate', (event) => event.preventDefault());
+  });
   window.webContents.on('did-start-navigation', () => {
     capture.cancel();
     processAudio.stop();

@@ -15,6 +15,8 @@ import type {
   ShortcutAction,
 } from './schemas/settings';
 
+export const STREAM_WINDOW_NAME = 'poglive-live';
+
 export const IPC = {
   getAppInfo: 'app:get-info',
   getState: 'room:get-state',

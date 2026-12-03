@@ -2701,20 +2701,28 @@ input[type='range'] {
 .stage-grid.count-9 .tile {
   width: calc(33.333% - 7px);
 }
+.stage-layout,
 .stage-focus {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+.stage-focus {
+  --strip-height: 142px;
+  --stage-bottom: 104px;
+  position: relative;
+  justify-content: flex-end;
   gap: 10px;
-  padding: 18px 18px 104px;
+  padding: 18px 18px var(--stage-bottom);
 }
 /* With the strip hidden the stream takes the whole stage under the dock. */
 .stage-focus.strip-hidden {
-  padding-bottom: 18px;
+  --stage-bottom: 18px;
 }
 .strip-toggle {
   align-self: center;
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -2755,23 +2763,25 @@ input[type='range'] {
   opacity: 0;
   pointer-events: none;
 }
-.stage-focus-main {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.stage-focus-main .tile {
-  height: 100%;
+.stage-focus .tile.focused {
+  position: absolute;
+  inset: 18px 18px calc(var(--stage-bottom) + var(--strip-height) + 46px);
   width: auto;
-  max-width: 100%;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: auto;
+}
+.stage-focus.strip-hidden .tile.focused {
+  bottom: var(--stage-bottom);
+}
+.stage-strip-hidden .tile:not(.focused),
+.stage-stacked .tile:not(.stacked-tile) {
+  display: none;
 }
 .stage-strip {
   flex: none;
+  height: var(--strip-height);
   display: flex;
-  justify-content: center;
+  align-items: center;
+  justify-content: safe center;
   gap: 10px;
   overflow-x: auto;
 }
@@ -2779,8 +2789,26 @@ input[type='range'] {
   width: 192px;
   flex: none;
 }
-.stage-strip .tile .avatar {
+.stage-strip .stream-tile:not(.focused) {
+  width: 290px;
+  height: 120px;
+  aspect-ratio: auto;
+}
+.stage-strip .tile:not(.focused) .avatar {
   transform: scale(0.6);
+}
+.stage-stacked {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 18px 18px 104px;
+}
+.stage-stacked .tile {
+  min-height: 0;
+  aspect-ratio: auto;
 }
 
 .tile {
@@ -3100,8 +3128,13 @@ input[type='range'] {
   transition: opacity 0.15s ease;
 }
 .stream-player:hover .stream-bottom,
-.stream-player:hover .stream-top {
+.stream-player:hover .stream-top,
+.stream-player:focus-within .stream-bottom,
+.stream-player:focus-within .stream-top {
   opacity: 1;
+}
+.stream-player.detached video {
+  opacity: 0;
 }
 .stream-overlay-message {
   position: absolute;
@@ -3131,6 +3164,12 @@ input[type='range'] {
 }
 .stream-volume input {
   width: 90px;
+}
+.stage-strip .tile:not(.focused) .stream-volume input {
+  width: 32px;
+}
+.stage-strip .tile:not(.focused) .stream-button {
+  width: 24px;
 }
 .stream-button {
   width: 32px;

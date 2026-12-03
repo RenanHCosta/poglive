@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Participant } from '../../../shared/schemas/room';
 import type { PeerConnectionView } from '../../services/PeerMesh';
@@ -10,7 +10,7 @@ import { Avatar } from '../common/Avatar';
 import { Equalizer } from '../common/Equalizer';
 import { SELF_CLIP } from '../../services/clips/ClipManager';
 import { Icon } from '../Icon';
-import { LocalPreview, StreamPlayer } from './StreamPlayer';
+import { LocalPreview, StreamPlayer, type OutsidePlayer } from './StreamPlayer';
 import { ReactionBar, ReactionLayer } from './Reactions';
 import { Watchers, watchersOf } from './Watchers';
 
@@ -40,6 +40,22 @@ export function VoiceStage({
   const outputDeviceId =
     settings.status === 'READY' ? settings.settings.audio.outputDeviceId : null;
   const [focusChoice, setFocus] = useState<TileKey | null>(null);
+  const [stacked, setStacked] = useState(false);
+  const [outside, setOutside] = useState<ReadonlyMap<string, OutsidePlayer>>(
+    () => new Map(),
+  );
+  const onOutsideChange = useCallback(
+    (peerId: string, mode: OutsidePlayer | null) => {
+      setOutside((current) => {
+        if (current.get(peerId) === (mode ?? undefined)) return current;
+        const next = new Map(current);
+        if (mode) next.set(peerId, mode);
+        else next.delete(peerId);
+        return next;
+      });
+    },
+    [],
+  );
   const [stripHidden, setStripHidden] = useState(false);
   const [idle, setIdle] = useState(false);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
@@ -77,8 +93,27 @@ export function VoiceStage({
     ...streams.map((peer) => `stream:${peer.peerId}` as const),
     ...inVoice.map((peer) => `voice:${peer.peerId}` as const),
   ];
-  // Focus falls back to the grid when the focused stream or person goes away.
-  const focus = focusChoice && keys.includes(focusChoice) ? focusChoice : null;
+  const watched = streams.filter(
+    (peer) => peer.media && peer.watchState === 'WATCHING',
+  );
+  const inlineStreams: TileKey[] = [
+    ...watched
+      .filter((peer) => !outside.has(peer.peerId))
+      .map((peer) => `stream:${peer.peerId}` as const),
+    ...(share.status === 'LIVE' ? (['self-stream'] as const) : []),
+  ];
+  const canStack = inlineStreams.length >= 2;
+  const split = stacked && canStack;
+  const splitKeys = inlineStreams.slice(0, 2);
+  const focusedOutside =
+    focusChoice?.startsWith('stream:') && outside.has(focusChoice.slice(7));
+  const focus = split
+    ? null
+    : outside.size > 0 && inlineStreams.length === 1
+      ? inlineStreams[0]
+      : focusChoice && keys.includes(focusChoice) && !focusedOutside
+        ? focusChoice
+        : null;
   // The clip shortcut targets the focused stream.
   const clipTarget =
     focus === 'self-stream'
@@ -94,12 +129,15 @@ export function VoiceStage({
       ? { saving: clips.saving, save: () => void session.clips.save(key) }
       : null;
   const renderTile = (key: TileKey) => {
+    const stackedTile = split && splitKeys.includes(key) ? ' stacked-tile' : '';
     if (key === 'self-stream' && share.status === 'LIVE')
       return (
         <div
           key={key}
-          className={`tile stream-tile self${focus === key ? ' focused' : ''}`}
-          onClick={() => setFocus(focus === key ? null : key)}
+          className={`tile stream-tile self${focus === key ? ' focused' : ''}${stackedTile}`}
+          onClick={
+            split ? undefined : () => setFocus(focus === key ? null : key)
+          }
         >
           <LocalPreview stream={share.stream} />
           <ReactionLayer session={session} targetPeerId={selfId} />
@@ -143,6 +181,9 @@ export function VoiceStage({
           key={key}
           peer={peer}
           focused={focus === key}
+          stackedTile={!!stackedTile}
+          outside={outside.get(peer.peerId)}
+          onOutsideChange={onOutsideChange}
           outputDeviceId={outputDeviceId}
           inVoice={connected}
           clip={clipFor(peer.peerId)}
@@ -158,7 +199,14 @@ export function VoiceStage({
               )}
             />
           }
-          onFocus={() => setFocus(focus === key ? null : key)}
+          onFocus={() => {
+            if (
+              !split &&
+              !outside.has(peer.peerId) &&
+              !document.fullscreenElement
+            )
+              setFocus(focus === key ? null : key);
+          }}
           onWatch={() => {
             session.watch(peer.peerId);
             // Opening a stream brings it to the front, like a theatre view.
@@ -227,8 +275,8 @@ export function VoiceStage({
       </div>
     );
   };
-  const focusedTile = focus ? renderTile(focus) : null;
-  const others = keys.filter((key) => key !== focus);
+  const otherCount = keys.length - 1;
+  const showStrip = !!focus && !stripHidden && otherCount > 0;
   // While a stream is in focus, controls fade out after the mouse rests so
   // nothing covers the picture.
   const watchingFocus =
@@ -259,12 +307,15 @@ export function VoiceStage({
             quem estiver na sala também aparecem aqui.
           </p>
         </div>
-      ) : focusedTile ? (
+      ) : (
         <div
-          className={`stage-focus${stripHidden || others.length === 0 ? ' strip-hidden' : ''}`}
+          className={
+            focus
+              ? `stage-focus${showStrip ? '' : ' strip-hidden'}`
+              : 'stage-layout'
+          }
         >
-          <div className="stage-focus-main">{focusedTile}</div>
-          {others.length > 0 && (
+          {focus && otherCount > 0 && (
             <button
               type="button"
               className="strip-toggle"
@@ -276,17 +327,24 @@ export function VoiceStage({
                 size={16}
               />
               {stripHidden
-                ? `Mostrar participantes (${others.length})`
+                ? `Mostrar participantes (${otherCount})`
                 : 'Ocultar participantes'}
             </button>
           )}
-          {others.length > 0 && !stripHidden && (
-            <div className="stage-strip">{others.map(renderTile)}</div>
-          )}
-        </div>
-      ) : (
-        <div className={`stage-grid count-${Math.min(keys.length, 9)}`}>
-          {keys.map(renderTile)}
+          {/* Keep the same players mounted as tiles move between layouts. */}
+          <div
+            className={
+              split
+                ? 'stage-stacked'
+                : focus
+                  ? showStrip
+                    ? 'stage-strip'
+                    : 'stage-strip-hidden'
+                  : `stage-grid count-${Math.min(keys.length, 9)}`
+            }
+          >
+            {keys.map(renderTile)}
+          </div>
         </div>
       )}
       {connected && voice.error && (
@@ -317,6 +375,20 @@ export function VoiceStage({
         </div>
       )}
       <div className="stage-controls">
+        {canStack && (
+          <button
+            type="button"
+            className={`control-button${split ? ' active' : ''}`}
+            aria-label="Empilhar duas lives"
+            aria-pressed={split}
+            data-tooltip={
+              split ? 'Voltar à visualização da sala' : 'Empilhar duas lives'
+            }
+            onClick={() => setStacked(!split)}
+          >
+            <Icon name="stack" size={24} />
+          </button>
+        )}
         {connected ? (
           <>
             <button
@@ -451,6 +523,9 @@ function ShareButton({
 function StreamTile({
   peer,
   focused,
+  stackedTile,
+  outside,
+  onOutsideChange,
   outputDeviceId,
   inVoice,
   onFocus,
@@ -468,6 +543,9 @@ function StreamTile({
   inVoice: boolean;
   peer: PeerConnectionView;
   focused: boolean;
+  stackedTile: boolean;
+  outside: OutsidePlayer | undefined;
+  onOutsideChange: (peerId: string, mode: OutsidePlayer | null) => void;
   outputDeviceId: string | null;
   onFocus: () => void;
   onWatch: () => void;
@@ -478,8 +556,11 @@ function StreamTile({
     (peer.watchState === 'WATCHING' || peer.watchState === 'CONNECTING')
   )
     return (
-      <div className={`tile stream-tile${focused ? ' focused' : ''}`}>
+      <div
+        className={`tile stream-tile${focused ? ' focused' : ''}${stackedTile ? ' stacked-tile' : ''}`}
+      >
         <StreamPlayer
+          peerId={peer.peerId}
           stream={peer.media}
           name={peer.displayName}
           quality={peer.quality}
@@ -487,6 +568,8 @@ function StreamTile({
           focused={focused}
           onFocus={onFocus}
           onLeave={onLeave}
+          outside={outside}
+          onOutsideChange={onOutsideChange}
           clip={clip}
           watchers={watchers}
         />
