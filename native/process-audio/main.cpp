@@ -38,6 +38,13 @@ constexpr size_t kMaxQueuedSamples = kTickSamples * 10;
 constexpr ULONGLONG kRefreshMs = 2000;
 constexpr size_t kMaxSources = 48;
 constexpr size_t kMaxExcludedRoots = 8;
+// A shadow source is proven not covered by its ancestor's capture after this
+// many consecutive ticks in which it is audible and the ancestor is at least
+// 12 dB quieter. 500 ms is far beyond any queue skew between two sources
+// (at most 100 ms each), so a covered source can never pass this test.
+constexpr int kProofTicks = 50;
+constexpr int32_t kAudiblePeak = 256;
+constexpr int32_t kCoverMargin = 4;
 
 class ActivationHandler final
     : public RuntimeClass<RuntimeClassFlags<ClassicCom>,
@@ -339,6 +346,13 @@ struct Source {
   std::unique_ptr<Capture> capture;
   std::deque<int16_t> queue;
   bool primed = false;
+  // Nearest ancestor with its own audio session, or 0. Its tree capture
+  // should already contain this process, so this one starts as a shadow:
+  // captured and measured, but not mixed, until proven independent.
+  DWORD cover = 0;
+  bool independent = false;
+  int streak = 0;
+  int32_t peak = 0;  // Peak of the last tick.
 };
 
 class Mixer {
@@ -383,13 +397,20 @@ class Mixer {
       while (current >= next) {
         std::fill(accumulator.begin(), accumulator.end(), 0);
         for (auto& source : sources_) {
+          source->peak = 0;
           if (!source->primed) continue;
+          const bool mixed = Mixed(*source);
           const size_t count = std::min(kTickSamples, source->queue.size());
-          for (size_t i = 0; i < count; ++i) accumulator[i] += source->queue[i];
+          for (size_t i = 0; i < count; ++i) {
+            const int32_t sample = source->queue[i];
+            source->peak = std::max(source->peak, sample < 0 ? -sample : sample);
+            if (mixed) accumulator[i] += sample;
+          }
           source->queue.erase(source->queue.begin(),
                               source->queue.begin() + count);
           if (source->queue.empty()) source->primed = false;  // Underrun.
         }
+        UpdateShadows();
         for (size_t i = 0; i < kTickSamples; ++i)
           output[i] = static_cast<int16_t>(
               std::clamp<int32_t>(accumulator[i], INT16_MIN, INT16_MAX));
@@ -401,6 +422,35 @@ class Mixer {
   }
 
  private:
+  Source* Find(DWORD process_id) const {
+    for (const auto& source : sources_)
+      if (source->process_id == process_id) return source.get();
+    return nullptr;
+  }
+
+  // A shadow whose cover has no capture (failed to open) is mixed directly.
+  bool Mixed(const Source& source) const {
+    return !source.cover || source.independent || !Find(source.cover);
+  }
+
+  // Windows does not always treat a process as part of its ancestor's tree
+  // (League of Legends under the Riot client, once the client plays voice
+  // chat), so a covered process is trusted to be inside the cover's capture
+  // only until it is heard while the cover is silent.
+  void UpdateShadows() {
+    for (auto& source : sources_) {
+      if (!source->cover || source->independent) continue;
+      const Source* cover = Find(source->cover);
+      if (!cover) continue;
+      if (source->peak >= kAudiblePeak &&
+          cover->peak * kCoverMargin < source->peak) {
+        if (++source->streak >= kProofTicks) source->independent = true;
+      } else {
+        source->streak = 0;
+      }
+    }
+  }
+
   void DrainAll() {
     for (auto& source : sources_) {
       const bool alive = source->capture->Drain(
@@ -451,32 +501,43 @@ class Mixer {
           });
       if (!contains_excluded) candidates.insert(id);
     }
-    // A candidate already covered by an ancestor's tree would play twice.
-    std::unordered_set<DWORD> wanted;
+    // A candidate under another candidate's tree would usually play twice, so
+    // it becomes a shadow of its nearest candidate ancestor (see Source).
+    std::unordered_map<DWORD, DWORD> covers;
     for (DWORD id : candidates) {
-      const DWORD parent = table.Parent(id);
-      if (!parent || !table.InTree(parent, [&](DWORD a) {
-            return candidates.count(a) > 0;
-          }))
-        wanted.insert(id);
+      DWORD cover = table.Parent(id);
+      for (int depth = 0; cover && depth < 64 && !candidates.count(cover);
+           ++depth)
+        cover = table.Parent(cover);
+      covers[id] = cover && candidates.count(cover) ? cover : 0;
     }
     sources_.erase(std::remove_if(sources_.begin(), sources_.end(),
                                   [&](const auto& source) {
-                                    return wanted.count(source->process_id) == 0;
+                                    return covers.count(source->process_id) == 0;
                                   }),
                    sources_.end());
-    for (DWORD id : wanted) {
+    for (auto& source : sources_) {
+      const DWORD cover = covers[source->process_id];
+      if (source->cover == cover) continue;
+      source->cover = cover;
+      source->independent = false;
+      source->streak = 0;
+    }
+    // Top-level sources open first so the source limit never drops them.
+    std::vector<DWORD> order;
+    for (const auto& [id, cover] : covers) order.push_back(id);
+    std::stable_partition(order.begin(), order.end(),
+                          [&](DWORD id) { return covers[id] == 0; });
+    for (DWORD id : order) {
       if (sources_.size() >= kMaxSources) break;
-      const bool open = std::any_of(
-          sources_.begin(), sources_.end(),
-          [&](const auto& source) { return source->process_id == id; });
-      if (open) continue;
+      if (Find(id)) continue;
       auto capture =
           Capture::Open(id, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE);
       if (!capture) continue;
       auto source = std::make_unique<Source>();
       source->process_id = id;
       source->capture = std::move(capture);
+      source->cover = covers[id];
       sources_.push_back(std::move(source));
     }
   }

@@ -483,8 +483,14 @@ o modo mixer do helper (`--system-except <PID> --except-discord`):
   Discord. A relação pai e filho do Toolhelp só é aceita quando o pai foi criado antes
   do filho, para que PIDs reutilizados não criem ancestralidade falsa.
 - Também descarta processos cuja árvore contém um processo excluído (por exemplo, um
-  launcher que abriu o Discord), porque incluí-los vazaria o excluído, e processos já
-  cobertos por um ancestral incluído, para não tocar duas vezes.
+  launcher que abriu o Discord), porque incluí-los vazaria o excluído.
+- Um processo abaixo de outro com sessão (o ancestral mais próximo é a "cobertura")
+  vira sombra: é capturado e medido, mas não mixado, para não tocar duas vezes. O
+  Windows nem sempre trata o processo como parte da árvore do ancestral (o League of
+  Legends sob o cliente da Riot, depois que o cliente passou a tocar o voice chat), então
+  a sombra passa a ser mixada quando fica audível por 500 ms seguidos com a cobertura
+  ao menos 12 dB abaixo. Isso é impossível se a cobertura contém a sombra, porque a
+  defasagem entre filas é de no máximo 100 ms.
 - Abre um cliente `INCLUDE_TARGET_PROCESS_TREE` por processo restante (até 48) e
   mistura tudo em ticks de 10 ms no relógio do sistema. Cada fonte tem 20 ms de
   pré-buffer e no máximo 100 ms em fila; underruns refazem o pré-buffer, excessos
