@@ -11,6 +11,9 @@ type SinkVideo = HTMLVideoElement & {
 
 export type OutsidePlayer = 'pip' | 'window';
 
+/** How long a playing stream may go without a frame on screen. */
+const STALL_MS = 1500;
+
 export function qualityLabel(quality: RemoteVideoQuality | null): string {
   if (quality?.frameHeight)
     return `${quality.frameHeight}p${quality.framesPerSecond === null ? '' : ` · ${Math.round(quality.framesPerSecond)} FPS`}${quality.codec ? ` · ${quality.codec}` : ''}`;
@@ -145,6 +148,52 @@ export function StreamPlayer({
   }, [peerId, onOutsideChange]);
   useEffect(() => {
     if (separate.current) separate.current.video.srcObject = stream;
+  }, [stream]);
+  // Chromium can stop putting a live video's frames on screen until something
+  // else on the page repaints: viewers saw a blank stream that only came back
+  // when the mouse hovered it. While frames keep arriving but none has been
+  // presented for a while, touch the element so the compositor shows it again.
+  useEffect(() => {
+    const element = video.current;
+    if (!element) return;
+    let lastPresented = performance.now();
+    let handle = 0;
+    let restore = 0;
+    const presented = () => {
+      lastPresented = performance.now();
+      handle = element.requestVideoFrameCallback(presented);
+    };
+    handle = element.requestVideoFrameCallback(presented);
+    const check = setInterval(() => {
+      const track = stream.getVideoTracks()[0];
+      if (
+        !track ||
+        track.readyState !== 'live' ||
+        track.muted ||
+        element.paused ||
+        !element.checkVisibility({
+          opacityProperty: true,
+          visibilityProperty: true,
+        }) ||
+        performance.now() - lastPresented < STALL_MS
+      )
+        return;
+      lastPresented = performance.now();
+      element.style.opacity = '0.999';
+      cancelAnimationFrame(restore);
+      // Undo it a frame later, once the change has been painted.
+      restore = requestAnimationFrame(() => {
+        restore = requestAnimationFrame(() => {
+          element.style.opacity = '';
+        });
+      });
+    }, 1000);
+    return () => {
+      clearInterval(check);
+      cancelAnimationFrame(restore);
+      element.cancelVideoFrameCallback(handle);
+      element.style.opacity = '';
+    };
   }, [stream]);
   useEffect(() => {
     const element = video.current;
